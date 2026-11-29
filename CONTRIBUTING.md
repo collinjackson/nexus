@@ -1,15 +1,19 @@
 # Contributing to Nexus Desktop
 
-Thanks for helping. This guide says how to set up, what we expect in a pull request, and how to sign your work.
+Nexus Desktop is open source and maintained by the Nexus engineering team. This guide says how the project takes
+changes, how to set up, what we expect in a pull request, and how to sign your work.
 By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
-## Before you start
+## Who can contribute
 
-- Search the [issues](https://github.com/nexus-xyz/nexus-apps/issues) first. Someone may have reported it already.
-- For a bug, open an issue with steps to reproduce, your platform and the app version.
-- For a large change or a new feature, open an issue and agree on the approach before you write code.
-- For a security problem, do not open an issue. Follow [SECURITY.md](SECURITY.md).
-- Issues labeled `good first issue` and `help wanted` are good places to start.
+Anyone can read, build, fork and change this code under the [MIT license](LICENSE). Work on your fork as you like.
+
+Only Nexus maintainers open pull requests here. Issues and Discussions are turned off. We do not take outside pull
+requests, issues or feature requests at this time.
+
+- To report a security problem, follow [SECURITY.md](SECURITY.md). It is the one channel open to everyone, and it is
+  private.
+- The rest of this guide is for maintainers, and for anyone who builds or changes a fork.
 
 ## Set up
 
@@ -77,16 +81,12 @@ By contributing, you agree that your contribution is licensed under the [MIT lic
 
 ## Pull requests
 
-1. Fork the repository and create a branch from `main`.
+Only maintainers can open pull requests (see "Who can contribute").
+
+1. Create a branch from `main`. Give it a neutral name: no internal ticket ids.
 2. Make one focused change. Small pull requests get reviewed faster.
 3. Add or update tests, and run the checks above.
 4. Update the docs if behavior changes.
 5. Open a pull request and fill in the template. Say what changed, why, and how you tested it.
-6. A maintainer reviews it. Answer comments by pushing more commits to the same branch.
-7. When it is approved and the checks pass, a maintainer squash-merges it.
-
-We aim to give a first response within a few working days.
-
-## Help
-
-Ask questions in [GitHub Discussions](https://github.com/nexus-xyz/nexus-apps/discussions).
+6. Another maintainer reviews it. Answer comments by pushing more commits to the same branch.
+7. When it is approved and the checks pass, it is squash-merged.

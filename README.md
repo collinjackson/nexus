@@ -68,8 +68,9 @@ architecture and contributor guides will come later.
 
 ## Contributing
 
-We welcome bug reports, fixes and features. Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
-All participants follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+The Nexus engineering team maintains this project. You are free to read, fork and change the code under the
+[MIT license](LICENSE). We do not take outside pull requests, issues or feature requests at this time: see
+[CONTRIBUTING.md](CONTRIBUTING.md).
 To report a security problem, follow [SECURITY.md](SECURITY.md).
 What the app sends over the network, and how to turn usage data off, is in [PRIVACY.md](PRIVACY.md).
 Project decisions are described in [GOVERNANCE.md](GOVERNANCE.md).
