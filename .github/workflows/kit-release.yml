@@ -1,4 +1,4 @@
-# The kit's pinned tarball (ENG-30144). Each push to main that changes packages/kit publishes `npm pack` of the kit as
+# The kit's pinned tarball. Each push to main that changes packages/kit publishes `npm pack` of the kit as
 # the asset `nexus-kit.tgz` of the release `kit-<commit sha>`, so closed repos depend on the kit at a fixed commit:
 #
 #   "@nexus/kit": "https://github.com/nexus-xyz/nexus-apps/releases/download/kit-<commit sha>/nexus-kit.tgz"
