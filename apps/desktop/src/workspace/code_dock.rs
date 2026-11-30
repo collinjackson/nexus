@@ -1236,7 +1236,7 @@ impl Workspace {
                                 now.clone(),
                                 nexus_workbench::CONTINUE.to_string(),
                                 Default::default(),
-                                nexus_workbench::Arrival::Join,
+                                false,
                             );
                         }
                         cx.notify();

@@ -634,16 +634,9 @@ impl Workspace {
         self.sent_on_queue().iter().any(|message| message.seq == seq)
     }
 
-    /// Send the composer's text to the open Code session, or start a new one with it. While the session's turn runs,
-    /// `arrival` says whether the message joins it, waits for it to end (a row on the composer's queue), or goes next
-    /// and stops it.
-    pub(super) fn submit_code(
-        &mut self,
-        prompt: String,
-        arrival: nexus_workbench::Arrival,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Send the composer's text to the open Code session, or start a new one with it. `queued`: while the session's turn
+    /// runs, the message waits for it to end (a chip in the dock) instead of joining it.
+    pub(super) fn submit_code(&mut self, prompt: String, queued: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_local()
             && matches!(self.view, View::NewCode)
             && let Some(id) = self.code_form.provider.clone()
@@ -685,7 +678,7 @@ impl Workspace {
                         && this.draft.all().map(|item| item.id).eq(attachment_ids)
                     {
                         match result {
-                            Ok(()) => this.submit_code_checked(prompt, arrival, window, cx),
+                            Ok(()) => this.submit_code_checked(prompt, queued, window, cx),
                             Err(error) => {
                                 this.code_form.require_provider_reselection(error);
                                 this.load_local_provider_choices(cx);
@@ -700,7 +693,7 @@ impl Workspace {
             cx.notify();
             return;
         }
-        self.submit_code_checked(prompt, arrival, window, cx);
+        self.submit_code_checked(prompt, queued, window, cx);
     }
 
     fn compose_code_prompt(&self, text: &str) -> String {
@@ -708,13 +701,7 @@ impl Workspace {
         nexus_workbench::diff_comment::prompt_text(self.pending_diff_comments(), &prompt)
     }
 
-    fn submit_code_checked(
-        &mut self,
-        prompt: String,
-        arrival: nexus_workbench::Arrival,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn submit_code_checked(&mut self, prompt: String, queued: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.code_handoff_blocker().is_some() || (self.is_local() && self.local_code_blocker().is_some()) {
             return;
         }
@@ -829,7 +816,7 @@ impl Workspace {
                     // Referenced artifacts go as a block in the text: the agent reads them with the `nexus` CLI.
                     let prompt = draft.take_artifacts(&prompt, self.gateway.url());
                     self.begin_upload(&mut draft, &prompt, window, cx);
-                    runs.send(id.clone(), prompt, draft, arrival);
+                    runs.send(id.clone(), prompt, draft, queued);
                     self.diff_comments.remove(&id);
                     self.save_diff_comments();
                     self.replies_sent(&id);
@@ -2241,7 +2228,7 @@ impl Workspace {
         let View::Code(view) = &self.view else { return };
         let id = view.id.clone();
         match self.runs(&id) {
-            Some(runs) => runs.send(id, message, Default::default(), nexus_workbench::Arrival::Queue),
+            Some(runs) => runs.send(id, message, Default::default(), true),
             None => self.composer_note = Some(self.read_only_note()),
         }
         cx.notify();

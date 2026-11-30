@@ -600,8 +600,8 @@ impl Workspace {
                             arriving(self.render_queue(palette, cx).into_any_element()),
                         ))
                     })
-                    // A Code turn takes a message while it runs: once there is one, Send now (next, stopping the turn)
-                    // and Send (queued for after it) stand beside Stop.
+                    // A Code turn takes a message while it runs: once there is one, Send now (into the turn) and Send
+                    // (queued for after it) stand beside Stop.
                     .when(session, |bar| {
                         bar.child(toolbar_slot(
                             "code-queue-slot",
@@ -866,9 +866,8 @@ impl Workspace {
                 PLACEHOLDER.into()
             } else if matches!(self.view, View::Code(_)) {
                 if self.code_running() {
-                    tr("Enter queues for after this turn · {now} sends now · {keys} joins this turn")
+                    tr("Enter queues for after this turn · {now} sends now")
                         .replace("{now}", super::send_now::force_keys())
-                        .replace("{keys}", queue_keys())
                         .into()
                 } else {
                     tr("Reply to the agent")
@@ -1093,9 +1092,9 @@ impl Workspace {
     }
 
     /// A running Code session's Send now: a hairline 28px pill with the bolt glyph, beside Send (which queues). The
-    /// message goes next and stops the turn under way (`send_now.rs`).
+    /// message goes into the turn under way, and the agent reads it at its next step (`send_now.rs`).
     fn render_code_queue(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let title: SharedString = tr("Send now: stops this turn, and the agent answers it next ({keys})")
+        let title: SharedString = tr("Send now: the agent reads it at its next step ({keys})")
             .replace("{keys}", super::send_now::force_keys())
             .into();
         queue_pill("code-queue", Lucide::Zap, tr("Send now"), palette)

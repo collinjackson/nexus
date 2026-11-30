@@ -2840,7 +2840,7 @@ async fn a_message_sent_as_queued_waits_for_the_turn_instead_of_joining_it() {
     let s = setup("queued-intent");
     let (id, _) = busy_with_queue(&s, &[]).await;
     s.workbench
-        .send_message_as(&id, "after this turn", vec![], "", nexus_workbench::Arrival::Queue)
+        .send_message_as(&id, "after this turn", vec![], "", true)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let events = s.workbench.events(&id, 0).unwrap_or_default();
@@ -2849,85 +2849,6 @@ async fn a_message_sent_as_queued_waits_for_the_turn_instead_of_joining_it() {
     assert!(!events.iter().any(|e| e.event == WbEvent::QueueSteer { seq }));
     s.workbench.queue_cancel(&id, seq).unwrap_or_else(|e| panic!("{e}"));
     s.workbench.interrupt(&id).unwrap_or_else(|e| panic!("{e}"));
-    s.workbench.shutdown().await;
-    let _ = std::fs::remove_dir_all(&s.root);
-}
-
-/// Where the agent read message `seq` in `events`.
-fn read_at(events: &[StoredEvent], seq: i64) -> Option<usize> {
-    events.iter().position(|event| event.event == WbEvent::Read { seq })
-}
-
-/// "Send now" on the second queued message: it moves ahead of the first, the turn under way stops, and the agent
-/// reads it before the message that was first.
-#[tokio::test]
-async fn send_now_runs_a_queued_message_next_and_stops_the_turn() {
-    let s = setup("queue-force");
-    let (id, seqs) = busy_with_queue(&s, &["first in line", "second in line"]).await;
-    s.workbench.queue_force(&id, seqs[1]).unwrap_or_else(|e| panic!("{e}"));
-    let events = wait_for(&s.workbench, &id, |events| turn_ends(events).len() == 3).await;
-    assert_eq!(
-        turn_ends(&events),
-        [TurnStatus::Interrupted, TurnStatus::Completed, TurnStatus::Completed]
-    );
-    assert!(events.iter().any(|event| event.event
-        == WbEvent::QueueMove {
-            seq: seqs[1],
-            before: Some(seqs[0]),
-        }));
-    let (forced, first) = (read_at(&events, seqs[1]), read_at(&events, seqs[0]));
-    assert!(forced.is_some() && forced < first, "{forced:?} {first:?}");
-    assert_eq!(thread(&s.workbench, &id).status, ThreadStatus::Idle);
-    assert_turns_nest(&events);
-    s.workbench.shutdown().await;
-    let _ = std::fs::remove_dir_all(&s.root);
-}
-
-/// A message sent with Ctrl+Enter while a turn runs goes next, ahead of the queue, and stops the turn under way.
-#[tokio::test]
-async fn a_message_sent_with_force_goes_next_and_stops_the_turn() {
-    let s = setup("send-force");
-    let (id, seqs) = busy_with_queue(&s, &["queued earlier"]).await;
-    s.workbench
-        .send_message_as(&id, "right now", vec![], "", nexus_workbench::Arrival::Force)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let events = wait_for(&s.workbench, &id, |events| turn_ends(events).len() == 3).await;
-    assert_eq!(
-        turn_ends(&events),
-        [TurnStatus::Interrupted, TurnStatus::Completed, TurnStatus::Completed]
-    );
-    let forced = read_at(&events, user_seq(&events, "right now"));
-    let earlier = read_at(&events, seqs[0]);
-    assert!(forced.is_some() && forced < earlier, "{forced:?} {earlier:?}");
-    assert!(
-        !events
-            .iter()
-            .any(|event| matches!(event.event, WbEvent::QueueSteer { .. })),
-        "a forced message never joins the turn it stops"
-    );
-    assert_turns_nest(&events);
-    s.workbench.shutdown().await;
-    let _ = std::fs::remove_dir_all(&s.root);
-}
-
-/// With no turn under way, a forced message starts one as any message does: nothing is stopped.
-#[tokio::test]
-async fn a_forced_message_with_no_turn_under_way_just_starts_one() {
-    let s = setup("force-idle");
-    let id = s
-        .workbench
-        .create_thread(new_thread(&s.project, "hello"))
-        .await
-        .map(|t| t.id)
-        .unwrap_or_else(|e| panic!("{e}"));
-    wait_for(&s.workbench, &id, |events| turn_ends(events).len() == 1).await;
-    s.workbench
-        .send_message_as(&id, "and now this", vec![], "", nexus_workbench::Arrival::Force)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let events = wait_for(&s.workbench, &id, |events| turn_ends(events).len() == 2).await;
-    assert_eq!(turn_ends(&events), [TurnStatus::Completed, TurnStatus::Completed]);
     s.workbench.shutdown().await;
     let _ = std::fs::remove_dir_all(&s.root);
 }

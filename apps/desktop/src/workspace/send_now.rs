@@ -1,9 +1,8 @@
-//! Send now in a Code session (Ctrl+Enter): the composer's message goes next, now, and the turn under way stops, so the
-//! agent answers it at once. With nothing typed, the first queued message goes instead. Enter queues a message and
-//! Cmd+Enter sends it into the turn ([`Workspace::submit_now`]).
+//! Send now in a Code session (Ctrl+Enter), as Claude Code's queue: Enter queues a message for after the turn, and
+//! Ctrl+Enter sends the composer's message into the turn under way, where the agent reads it at its next step. The turn
+//! goes on. With nothing typed, the first queued message goes in instead.
 
 use gpui_kit::{Context, Keystroke, Window};
-use nexus_workbench::Arrival;
 
 use super::{View, Workspace};
 use crate::code::Block;
@@ -15,7 +14,7 @@ pub(super) fn is_force(keys: &Keystroke) -> bool {
     keys.key == "enter" && mods.control && !mods.platform && !mods.alt && mods.shift == !cfg!(target_os = "macos")
 }
 
-/// The keys that send a Code session's message now, stopping its turn.
+/// The keys that send a Code session's message into its running turn now.
 pub(super) fn force_keys() -> &'static str {
     if cfg!(target_os = "macos") {
         "⌃↩"
@@ -25,8 +24,9 @@ pub(super) fn force_keys() -> &'static str {
 }
 
 impl Workspace {
-    /// Sends the composer's message to the Code session as `arrival` says, unless it is a slash command run here.
-    pub(super) fn submit_code_as(&mut self, arrival: Arrival, window: &mut Window, cx: &mut Context<Self>) {
+    /// Sends the composer's message to the Code session, `queued` for after its turn or into it, unless it is a slash
+    /// command run here.
+    pub(super) fn submit_code_as(&mut self, queued: bool, window: &mut Window, cx: &mut Context<Self>) {
         let prompt = self.composer.read(cx).value().trim().to_string();
         if self.pending_diff_comments().is_empty()
             && self.pending_replies().is_empty()
@@ -34,7 +34,7 @@ impl Workspace {
         {
             return;
         }
-        self.submit_code(prompt, arrival, window, cx);
+        self.submit_code(prompt, queued, window, cx);
     }
 
     /// Send now (Ctrl+Enter) in a Code session. True when the keys were taken: elsewhere they do nothing here.
@@ -48,20 +48,19 @@ impl Workspace {
             || !self.pending_diff_comments().is_empty()
             || !self.pending_replies().is_empty();
         if typed {
-            self.submit_code_as(Arrival::Force, window, cx);
+            self.submit_code_as(false, window, cx);
         } else {
-            self.force_first_queued(cx);
+            self.steer_first_queued(cx);
         }
         true
     }
 
-    /// The first queued message goes next, now, and the turn under way stops. Not one being rewritten: its Save sends
-    /// the new text.
-    fn force_first_queued(&mut self, cx: &mut Context<Self>) {
+    /// The first queued message goes into the turn under way now, as its row's Send now. Not one being rewritten: its
+    /// Save sends the new text.
+    fn steer_first_queued(&mut self, cx: &mut Context<Self>) {
         let View::Code(view) = &self.view else {
             return;
         };
-        let editing = view.dock.rewriting();
         let first = view.blocks.iter().find_map(|block| match block {
             Block::Queued { seq, .. } => Some(*seq),
             _ => None,
@@ -69,11 +68,11 @@ impl Workspace {
         let (Some(seq), id) = (first, view.id.clone()) else {
             return;
         };
-        if editing == Some(seq) || !self.begin_queue_action(seq) {
+        if view.dock.rewriting() == Some(seq) || !self.begin_queue_action(seq) {
             return;
         }
         if let Some(runs) = self.runs(&id) {
-            runs.queue_force(id, seq);
+            runs.queue_steer(id, seq);
         }
         cx.notify();
     }

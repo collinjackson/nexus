@@ -327,9 +327,9 @@ pub(crate) fn start_first_turn(
             workspace
                 .composer
                 .update(cx, |input, cx| input.set_value("Keep this draft.", window, cx));
-            workspace.submit_code("Keep this draft.".into(), nexus_workbench::Arrival::Join, window, cx);
+            workspace.submit_code("Keep this draft.".into(), false, window, cx);
         } else {
-            workspace.submit_code("Reply with OK.".into(), nexus_workbench::Arrival::Join, window, cx);
+            workspace.submit_code("Reply with OK.".into(), false, window, cx);
             if matches!(connection, Connection::Key(KeyVendor::Openai)) {
                 assert!(workspace.code_form.provider_validation.is_some());
                 workspace.draft.files.push(crate::attachments::Attachment {
@@ -352,7 +352,7 @@ pub(crate) fn start_first_turn(
             );
             assert_eq!(workspace.draft.files.len(), 1);
             workspace.draft.files.clear();
-            workspace.submit_code("Reply with OK.".into(), nexus_workbench::Arrival::Join, window, cx);
+            workspace.submit_code("Reply with OK.".into(), false, window, cx);
         });
         cx.run_until_parked();
     }

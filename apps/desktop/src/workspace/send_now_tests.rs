@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
-use crate::code::CodeProject;
+use crate::code::{Block, CodeProject};
 use crate::workspace::code_view::CodeView;
 use crate::workspace::machine_source::MachineSource;
 use crate::workspace::runs::Runs;
@@ -63,15 +63,22 @@ fn workspace(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestCont
     (workspace, cx, calls)
 }
 
-/// Types `text` in the composer, presses `keys`, and returns what the session's server was asked.
-fn press(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, calls: &Calls, text: &str, keys: &str) -> Value {
+/// Types `text` in the composer, presses `keys`, and returns what the session's server was asked to `command`.
+fn press(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    calls: &Calls,
+    text: &str,
+    keys: &str,
+    command: &str,
+) -> Value {
     calls.lock().unwrap().clear();
     workspace.update_in(cx, |workspace, window, cx| {
         workspace.composer.update(cx, |state, cx| {
             state.set_value(text, window, cx);
             state.focus(window, cx);
         });
-        workspace.composer_empty = false;
+        workspace.composer_empty = text.is_empty();
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.simulate_keystrokes(keys);
@@ -79,7 +86,7 @@ fn press(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, calls: &Call
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         cx.run_until_parked();
-        if let Some((_, args)) = calls.lock().unwrap().iter().find(|(command, _)| *command == "wb_send") {
+        if let Some((_, args)) = calls.lock().unwrap().iter().find(|(name, _)| *name == command) {
             return args.clone();
         }
         assert!(
@@ -92,27 +99,27 @@ fn press(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, calls: &Call
 }
 
 #[gpui_kit::test]
-fn enter_queues_cmd_enter_joins_the_turn_and_send_now_forces_it(cx: &mut TestAppContext) {
+fn enter_queues_and_send_now_sends_into_the_turn(cx: &mut TestAppContext) {
     let (workspace, cx, calls) = workspace(cx);
     let (join, force) = if cfg!(target_os = "macos") {
         ("cmd-enter", "ctrl-enter")
     } else {
         ("ctrl-enter", "ctrl-shift-enter")
     };
-    let sent = press(&workspace, cx, &calls, "after this turn", "enter");
+    let sent = press(&workspace, cx, &calls, "after this turn", "enter", "wb_send");
     assert_eq!(
         sent,
         json!({ "threadId": "keys", "text": "after this turn", "images": [], "files": [], "queued": true })
     );
-    let sent = press(&workspace, cx, &calls, "into this turn", join);
+    let sent = press(&workspace, cx, &calls, "into this turn", join, "wb_send");
     assert_eq!(
         sent,
         json!({ "threadId": "keys", "text": "into this turn", "images": [], "files": [] })
     );
-    let sent = press(&workspace, cx, &calls, "right now", force);
+    let sent = press(&workspace, cx, &calls, "right now", force, "wb_send");
     assert_eq!(
         sent,
-        json!({ "threadId": "keys", "text": "right now", "images": [], "files": [], "queued": true, "force": true })
+        json!({ "threadId": "keys", "text": "right now", "images": [], "files": [] })
     );
     workspace.read_with(cx, |workspace, cx| {
         assert_eq!(
@@ -121,4 +128,32 @@ fn enter_queues_cmd_enter_joins_the_turn_and_send_now_forces_it(cx: &mut TestApp
             "Send now's keys type no new line"
         );
     });
+}
+
+/// With nothing typed, Send now's keys send the first queued message into the turn, as its row's Send now.
+#[gpui_kit::test]
+fn send_now_with_nothing_typed_sends_the_first_queued_message(cx: &mut TestAppContext) {
+    let (workspace, cx, calls) = workspace(cx);
+    let force = if cfg!(target_os = "macos") {
+        "ctrl-enter"
+    } else {
+        "ctrl-shift-enter"
+    };
+    workspace.update(cx, |workspace, _| {
+        let View::Code(view) = &mut workspace.view else {
+            unreachable!()
+        };
+        view.blocks = vec![
+            Block::Queued {
+                seq: 7,
+                text: "first in line".into(),
+            },
+            Block::Queued {
+                seq: 9,
+                text: "second".into(),
+            },
+        ];
+    });
+    let asked = press(&workspace, cx, &calls, "", force, "wb_queue_steer");
+    assert_eq!(asked, json!({ "threadId": "keys", "seq": 7 }));
 }

@@ -441,12 +441,7 @@ fn a_turn_goes_on_after_quit_and_the_next_launch_takes_it_back() {
             .expect("the runner starts again")
             .expect("the service is reached, not refused");
     assert_eq!(local.running(), Some(pid), "reattached, not started over");
-    runner.send(
-        thread.clone(),
-        "again".into(),
-        Default::default(),
-        nexus_workbench::Arrival::Join,
-    );
+    runner.send(thread.clone(), "again".into(), Default::default(), false);
     assert!(
         wait_for(Duration::from_secs(20), || turn_ends(&data, &thread) == 2),
         "a message after the take-back runs in the service: {:?}",
@@ -1531,7 +1526,7 @@ fn signed_out_service_finishes_a_subscription_turn_and_starts_its_mcp_server() {
         id.clone(),
         "Continue while the account is pending.".into(),
         Default::default(),
-        nexus_workbench::Arrival::Join,
+        false,
     );
     assert_subscription_turns(&data, &id, 2, "the service turn after reconnecting");
     next(&mut events, &local, |event| match event {
@@ -1551,7 +1546,7 @@ fn signed_out_service_finishes_a_subscription_turn_and_starts_its_mcp_server() {
         id.clone(),
         "Continue the same subscription.".into(),
         Default::default(),
-        nexus_workbench::Arrival::Join,
+        false,
     );
     assert_subscription_turns(&data, &id, 3, "the signed-in service turn");
     next(&mut events, &local, |event| match event {
@@ -1712,7 +1707,7 @@ fn signed_out_gpui_finishes_a_subscription_turn_with_gateway_closed() {
             id.clone(),
             format!("Continue during {phase}."),
             Default::default(),
-            nexus_workbench::Arrival::Join,
+            false,
         );
         assert_subscription_turns(&data, &id, completed, phase);
         next(&mut events, &diagnostic, |event| match event {

@@ -301,7 +301,7 @@ mod tests {
                 .composer
                 .update(cx, |input, cx| input.set_value("Profile the decoder", window, cx));
             workspace.composer_empty = false;
-            workspace.submit_code("Profile the decoder".into(), nexus_workbench::Arrival::Join, window, cx);
+            workspace.submit_code("Profile the decoder".into(), false, window, cx);
             assert_eq!(workspace.composer_note, None, "the line is the item: no note under it");
             assert!(state::waiting(&START.into(), cx));
             assert!(state::waiting(&providers::key_added("anthropic"), cx));

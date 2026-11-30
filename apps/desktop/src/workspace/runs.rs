@@ -252,16 +252,10 @@ impl Runs {
         })
     }
 
-    /// Send a message (`CodeRunner::send`): `arrival` says what it does while a turn runs.
-    pub fn send(
-        &self,
-        thread_id: String,
-        text: String,
-        attachments: crate::attachments::Draft,
-        arrival: nexus_workbench::Arrival,
-    ) {
+    /// Send a message (`CodeRunner::send`): `queued` waits for the running turn to end rather than joining it.
+    pub fn send(&self, thread_id: String, text: String, attachments: crate::attachments::Draft, queued: bool) {
         match self {
-            Runs::Here(runner) => runner.send(thread_id, text, attachments, arrival),
+            Runs::Here(runner) => runner.send(thread_id, text, attachments, queued),
             Runs::There(relay) => {
                 let (relay, events) = (relay.clone(), relay.events.clone());
                 let mut place = crate::outbox::join(&thread_id);
@@ -273,13 +267,9 @@ impl Runs {
                         // An older host must refuse files rather than take the text and drop them (`relayedCall`).
                         let call = if files.is_empty() { "wb_send" } else { "wb_send_files" };
                         let mut args = json!({ "threadId": thread_id, "text": text, "images": images, "files": files });
-                        // Only when set: an older host ignores each, and the message joins the turn, or waits in the
-                        // queue when forced.
-                        if arrival.queued() {
+                        // Only when set: an older host ignores it, and the message joins the turn.
+                        if queued {
                             args["queued"] = Value::Bool(true);
-                        }
-                        if arrival == nexus_workbench::Arrival::Force {
-                            args["force"] = Value::Bool(true);
                         }
                         relay
                             .request(call, args)
@@ -477,13 +467,6 @@ impl Runs {
         match self {
             Runs::Here(runner) => runner.queue_steer(thread_id, seq),
             Runs::There(relay) => relay.run("wb_queue_steer", json!({ "threadId": thread_id, "seq": seq }), |_| None),
-        }
-    }
-
-    pub fn queue_force(&self, thread_id: String, seq: i64) {
-        match self {
-            Runs::Here(runner) => runner.queue_force(thread_id, seq),
-            Runs::There(relay) => relay.run("wb_queue_force", json!({ "threadId": thread_id, "seq": seq }), |_| None),
         }
     }
 
