@@ -12,7 +12,7 @@ use crate::event::{Effort, PermissionMode, SessionAgent};
 use crate::harness::harness;
 use crate::linked::handoff::HandOff;
 use crate::linked::results::{MAX_MESSAGE, REPORT_ESCAPE_NOTE, Wait, WaitAnswer, WaitMode};
-use crate::linked::{OrchCode, OrchError, StartChild, plan_only_labels};
+use crate::linked::{OrchCode, OrchError, StartChild, SubsessionAgents, plan_only_labels};
 use crate::schedules::When;
 use crate::schedules::agents::AgentSchedule;
 
@@ -57,23 +57,29 @@ pub(crate) fn report_definition() -> Value {
     })
 }
 
-/// `tools/list`'s tools.
-pub(crate) fn list() -> Vec<Value> {
-    let agents: Vec<_> = child_agents().map(SessionAgent::as_str).collect();
-    let labels: Vec<_> = child_agents().map(|agent| harness(agent).label()).collect();
+/// `tools/list`'s tools. They offer only the agents the person left on for subsessions (`on`).
+pub(crate) fn list(on: SubsessionAgents) -> Vec<Value> {
+    let offered: Vec<_> = child_agents().filter(|agent| on.allows(*agent)).collect();
+    let agents: Vec<_> = offered.iter().map(|agent| agent.as_str()).collect();
+    let labels: Vec<_> = offered.iter().map(|agent| harness(*agent).label()).collect();
     let labels = join_agents(&labels, "or");
-    let nesting: Vec<_> = child_agents()
-        .filter(|agent| harness(*agent).app_tools().offered())
-        .map(|agent| harness(agent).label())
+    let nesting: Vec<_> = offered
+        .iter()
+        .filter(|agent| harness(**agent).app_tools().offered())
+        .map(|agent| harness(*agent).label())
         .collect();
     let nesting = join_agents(&nesting, "or");
-    let plan_only = plan_only_labels();
-    let route = format!(
-        "It runs on this session's route: through Nexus when this session runs through Nexus, else on the person's own \
-         sign-in to that agent, which must be signed in. {} always {} on the person's own sign-in.",
-        join_agents(&plan_only, "and"),
-        if plan_only.len() == 1 { "runs" } else { "run" }
-    );
+    let plan_only = plan_only_labels(on);
+    let mut route = "It runs on this session's route: through Nexus when this session runs through Nexus, else on the \
+                     person's own sign-in to that agent, which must be signed in."
+        .to_string();
+    if !plan_only.is_empty() {
+        route += &format!(
+            " {} always {} on the person's own sign-in.",
+            join_agents(&plan_only, "and"),
+            if plan_only.len() == 1 { "runs" } else { "run" }
+        );
+    }
     let session_id =
         json!({"type": "string", "description": "A subsession this session started (start_session's session_id)."});
     vec![
@@ -594,7 +600,7 @@ mod tests {
 
     #[test]
     fn lists_the_tools_with_schemas_and_the_read_only_hint_on_the_lists() {
-        let tools = list();
+        let tools = list(SubsessionAgents::all());
         let names: Vec<&str> = tools.iter().filter_map(|tool| tool["name"].as_str()).collect();
         assert_eq!(names, NAMES);
         for tool in &tools {
@@ -644,7 +650,7 @@ mod tests {
         ] {
             assert!(description.contains(phrase));
         }
-        for tool in list().into_iter().take(2) {
+        for tool in list(SubsessionAgents::all()).into_iter().take(2) {
             assert!(tool["description"].as_str().expect("tool description").contains(
                 "Turns the person starts in a subsession stay there, and the subsession can send news with report_to_parent."
             ));
@@ -655,7 +661,7 @@ mod tests {
     /// to may run, and which can start subsessions of their own.
     #[test]
     fn subsession_tools_offer_every_agent_this_build_drives() {
-        let tools = list();
+        let tools = list(SubsessionAgents::all());
         let every: Vec<&str> = SessionAgent::ALL.iter().map(|agent| agent.as_str()).collect();
         assert!(every.contains(&"antigravity"));
         let labels: Vec<&str> = SessionAgent::ALL.iter().map(|agent| harness(*agent).label()).collect();
@@ -689,11 +695,31 @@ mod tests {
         );
     }
 
+    /// An agent the person turned off for subsessions is not offered: Antigravity by default.
+    #[test]
+    fn subsession_tools_leave_out_an_agent_turned_off() {
+        let tools = list(SubsessionAgents::default());
+        for name in [START, HANDOFF, SCHEDULE] {
+            let tool = tools.iter().find(|tool| tool["name"] == name).expect("listed tool");
+            let offered = tool["inputSchema"]["properties"]["agent"]["enum"]
+                .as_array()
+                .expect("an agent enum");
+            assert!(!offered.contains(&json!("antigravity")), "{name}: {offered:?}");
+            assert!(
+                offered.contains(&json!("claude")) && offered.contains(&json!("codex")),
+                "{name}"
+            );
+        }
+        let start = tools[0]["description"].as_str().expect("start description");
+        assert!(!start.contains("Antigravity always runs"), "{start}");
+        assert!(start.contains("which must be signed in. Nexus first asks"), "{start}");
+    }
+
     /// A stop is a pause; a replaced, cancelled or finished subsession is archived; this session is archived or handed
     /// off only when the person asks, and otherwise an independent session starts with the CLI.
     #[test]
     fn the_tools_say_when_to_stop_archive_or_hand_off() {
-        let tools = list();
+        let tools = list(SubsessionAgents::all());
         let description = |name: &str| {
             tools
                 .iter()
@@ -807,7 +833,7 @@ mod tests {
             .unwrap_or_else(|| panic!("took a number"));
         assert_eq!(error.code, OrchCode::BadInput);
 
-        let tools = list();
+        let tools = list(SubsessionAgents::all());
         let start = tools.iter().find(|tool| tool["name"] == START).expect("start_session");
         assert_eq!(
             start["inputSchema"]["properties"]["project"],
@@ -861,7 +887,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("took {bad}"));
             assert_eq!(error.code, OrchCode::BadInput);
         }
-        let tools = list();
+        let tools = list(SubsessionAgents::all());
         let handoff = tools.iter().find(|tool| tool["name"] == HANDOFF).expect("listed");
         assert_eq!(handoff["inputSchema"]["required"], json!(["agent", "prompt"]));
         let archive = tools.iter().find(|tool| tool["name"] == ARCHIVE).expect("listed");
@@ -874,7 +900,7 @@ mod tests {
 
     #[test]
     fn a_lead_can_name_every_mode_for_its_child() {
-        let schema = &list()[0]["inputSchema"]["properties"]["permission_mode"]["enum"];
+        let schema = &list(SubsessionAgents::all())[0]["inputSchema"]["properties"]["permission_mode"]["enum"];
         let named: Vec<&str> = schema
             .as_array()
             .map(|modes| modes.iter().filter_map(Value::as_str).collect())
@@ -965,7 +991,7 @@ mod tests {
     fn a_wait_lasts_at_most_sixty_seconds() {
         assert_eq!(Wait::MAX_TIMEOUT, Duration::from_secs(60));
         assert!(Wait::DEFAULT_TIMEOUT <= Wait::MAX_TIMEOUT);
-        let wait = list()
+        let wait = list(SubsessionAgents::all())
             .into_iter()
             .find(|tool| tool["name"] == WAIT)
             .unwrap_or_else(|| panic!("no {WAIT}"));
