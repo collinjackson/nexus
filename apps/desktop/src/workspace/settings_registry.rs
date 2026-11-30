@@ -884,6 +884,13 @@ impl Dest {
                         app,
                     ),
                     field(
+                        "Credit Nexus as co-author",
+                        "Adds a Co-authored-by: Nexus line to commits made in Nexus sessions.",
+                        "commit-co-author",
+                        &["co-author", "coauthor", "commit", "trailer", "git", "attribution"],
+                        app,
+                    ),
+                    field(
                         "Desktop updates",
                         "Check your app version and available updates.",
                         "desktop-updates",
@@ -1600,7 +1607,13 @@ mod tests {
     }
 
     /// Fields managed by this app.
-    const ONLY_HERE: &[&str] = &["transparency", "language", "shared-memory", "subsessions"];
+    const ONLY_HERE: &[&str] = &[
+        "transparency",
+        "language",
+        "shared-memory",
+        "subsessions",
+        "commit-co-author",
+    ];
 
     #[test]
     fn fields_aliases_and_keywords_match_the_nexus_apps_registry() {
