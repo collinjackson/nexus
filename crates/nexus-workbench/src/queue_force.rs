@@ -39,16 +39,36 @@ impl Workbench {
     /// the agent runs it as its next turn, ahead of the rest of the queue. A paused queue has no turn to stop: the
     /// message starts one ([`Workbench::queue_steer`]).
     pub fn queue_force(&self, thread_id: &str, seq: i64) -> Result<()> {
-        let live = self.live(thread_id).ok_or("That message is no longer waiting.")?;
+        if self.force_waiting(thread_id, seq)? {
+            Ok(())
+        } else {
+            Err("That message is no longer waiting: the agent already has it.".into())
+        }
+    }
+
+    /// [`Workbench::queue_force`] for the message just sent (`Arrival::Force`). One that found no turn under way
+    /// started its own, and one the turn's end took meanwhile is already going: neither is an error.
+    pub(crate) fn force_if_waiting(&self, thread_id: &str, seq: i64) -> Result<()> {
+        self.force_waiting(thread_id, seq).map(drop)
+    }
+
+    /// [`Workbench::queue_force`]: false, with nothing done, when message `seq` no longer waits. The check and the move
+    /// hold the lock together, so a turn that ends between them can't take the message twice.
+    fn force_waiting(&self, thread_id: &str, seq: i64) -> Result<bool> {
+        let Some(live) = self.live(thread_id) else {
+            return Ok(false);
+        };
         let before = {
             let mut state = live.state();
             if state.stop.is_some() {
                 return Err("The agent is stopping, so that message can't go now.".into());
             }
-            let at = Self::waiting(&mut state, seq)?;
+            let Ok(at) = Self::waiting(&mut state, seq) else {
+                return Ok(false);
+            };
             if state.paused {
                 drop(state);
-                return self.queue_steer(thread_id, seq);
+                return self.queue_steer(thread_id, seq).map(|()| true);
             }
             // The queued message now first, as the session shows it: the next one with a `User` event.
             let before = state
@@ -73,20 +93,7 @@ impl Workbench {
                 },
             )?;
         }
-        self.interrupt(thread_id)
-    }
-
-    /// [`Workbench::queue_force`] for the message just sent (`Arrival::Force`), if it still waits: one that found no
-    /// turn under way started its own.
-    pub(crate) fn force_if_waiting(&self, thread_id: &str, seq: i64) -> Result<()> {
-        let waits = self
-            .live(thread_id)
-            .is_some_and(|live| Self::waiting(&mut live.state(), seq).is_ok());
-        if waits {
-            self.queue_force(thread_id, seq)
-        } else {
-            Ok(())
-        }
+        self.interrupt(thread_id).map(|()| true)
     }
 }
 
