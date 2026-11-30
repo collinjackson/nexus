@@ -54,7 +54,7 @@ pub struct Palette {
     pub menu: Hsla,
     pub menu_hover: Hsla,
     /// A floating surface that is not a menu: dialogs, toasts, confirmations, the jump-to-latest button. Opaque: the
-    /// raised white or #323236 as before; see-through: the floating tier, as the menus.
+    /// raised white or #323236 as before; see-through: the floating tier, as the menus, which is opaque too.
     pub pop: Hsla,
     /// A picked chip or segment (`pages::ui::thumb`): a step above `selected`.
     pub thumb: Hsla,

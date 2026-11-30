@@ -406,8 +406,8 @@ pub struct Tiers {
     /// A card in the window: tool cards, settings groups, a page's cards (`palette.raised`). The board's Card fill.
     pub card: Hsla,
     /// Anything that floats over the page: menus, pickers, popovers, dialogs, toasts, tooltips (`palette.menu`,
-    /// `palette.pop`). It covers text, not only the wallpaper, and nothing blurs under it inside the window, so it is the
-    /// heaviest tier; the pop shadow sets it off.
+    /// `palette.pop`). It covers text, not only the wallpaper, so it is opaque at every level: nothing under an open
+    /// menu reads through it, blurred or not. The pop shadow sets it off.
     pub floating: Hsla,
     /// A small control's fill: round buttons, chips (`palette.control`). The board's Chip fill.
     pub chip: Hsla,
@@ -518,8 +518,8 @@ impl Look {
 impl Tiers {
     /// Opaque is the solid palette as it was before the tiers. Frost takes the board's fills inside a panel (Card white
     /// .72 / white .05, Code black .035 / white .04, Chip black .045 / white .07); Glass keeps the same inks and lets
-    /// the cards and the floating things through further. Floating stays near solid on both (.95 / .96, Glass .92 /
-    /// .93): it lies over text, which no blur softens; at .88 the text under a picker read through. Up to Frost's
+    /// the cards through further. Floating stays opaque on both: it lies over text, and even at .96 the text under the
+    /// person menu still read through. Up to Frost's
     /// point a see-through window takes Frost's tiers; between Frost and Glass they blend; past Glass they stay Glass's,
     /// since only the ground clears further.
     pub fn at(level: impl Into<Frost>, dark: bool) -> Tiers {
@@ -549,7 +549,7 @@ impl Tiers {
                 page: black(pick(0.14, 0.10)),
                 well: white(0.04),
                 card: white(pick(0.06, 0.05)),
-                floating: Hsla::from(rgb(0x28282C)).opacity(pick(0.96, 0.93)),
+                floating: rgb(0x28282C).into(),
                 chip: white(0.08),
                 thumb: white(0.13),
                 line: white(0.08),
@@ -559,7 +559,7 @@ impl Tiers {
                 page: white(pick(0.35, 0.22)),
                 well: black(0.035),
                 card: white(pick(0.72, 0.45)),
-                floating: Hsla::from(rgb(0xFAFAFB)).opacity(pick(0.95, 0.92)),
+                floating: rgb(0xFAFAFB).into(),
                 chip: black(0.05),
                 thumb: black(0.10),
                 line: black(0.10),
@@ -825,10 +825,7 @@ mod tests {
                     look.sidebar_cover() <= last.sidebar_cover() && look.pane_cover() <= last.pane_cover(),
                     "{see_through}: clearer, never more solid"
                 );
-                assert!(
-                    look.tiers.floating.a >= 0.9,
-                    "{see_through}: a menu over text still reads"
-                );
+                assert_eq!(look.tiers.floating.a, 1., "{see_through}: nothing reads through a menu");
                 last = look;
             }
         }
@@ -948,25 +945,25 @@ mod tests {
                     (frosted.raised, frosted.menu, frosted.pop),
                     (tiers.card, tiers.floating, tiers.floating)
                 );
-                // Text never changes; floating stays the heaviest tier, so a menu over text reads.
+                // Text never changes; floating stays opaque, so nothing reads through a menu.
                 assert_eq!(frosted.foreground, solid.foreground);
-                assert!(tiers.floating.a > tiers.card.a && tiers.floating.a >= 0.9);
+                assert_eq!(tiers.floating.a, 1.);
             }
             let (frost, glass) = (
                 Tiers::at(Transparency::Frost, dark),
                 Tiers::at(Transparency::Glass, dark),
             );
-            assert!(glass.card.a < frost.card.a && glass.floating.a < frost.floating.a && glass.page.a < frost.page.a);
+            assert!(glass.card.a < frost.card.a && glass.page.a < frost.page.a);
         }
         let [light, dark] = [false, true].map(|dark| Tiers::at(Transparency::Frost, dark));
         assert_eq!(rgba(light.card), [255, 255, 255, 184]);
-        assert_eq!(rgba(light.floating), [250, 250, 251, 242]);
+        assert_eq!(rgba(light.floating), [250, 250, 251, 255]);
         assert_eq!(rgba(light.well), [0, 0, 0, 9]);
         assert_eq!(rgba(dark.card), [255, 255, 255, 15]);
-        assert_eq!(rgba(dark.floating), [40, 40, 44, 245]);
+        assert_eq!(rgba(dark.floating), [40, 40, 44, 255]);
         let [light, dark] = [false, true].map(|dark| Tiers::at(Transparency::Glass, dark));
         assert_eq!(rgba(light.card), [255, 255, 255, 115]);
-        assert_eq!(rgba(light.floating), [250, 250, 251, 235]);
-        assert_eq!(rgba(dark.floating), [40, 40, 44, 237]);
+        assert_eq!(rgba(light.floating), [250, 250, 251, 255]);
+        assert_eq!(rgba(dark.floating), [40, 40, 44, 255]);
     }
 }
