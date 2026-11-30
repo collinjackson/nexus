@@ -227,6 +227,31 @@ fn offline_the_saved_list_shows_with_its_line_and_writes_are_off(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn an_offline_start_with_no_account_read_draws_the_last_account_s_list(cx: &mut TestAppContext) {
+    let (workspace, backend, cx) = fixture(cx);
+    // An earlier run read this sign-in's account: Gateway mode, with a saved list.
+    *backend.marker.lock().unwrap() = Some("account-offline".into());
+    crate::projects_mode::save(&scope("cold-off", "p1"), Mode::Gateway).unwrap();
+    crate::projects_mode::remember(
+        "https://gateway.example.test",
+        "account-offline",
+        &scope("cold-off", "p1"),
+    )
+    .unwrap();
+    backend.save(PROBE_PATH, seeded(), 1_000);
+    // This run: signed in, and the account read never answers.
+    workspace.update_in(cx, |workspace, _, cx| workspace.projects_signed_in(cx));
+    cx.run_until_parked();
+    assert_eq!(names(&workspace, cx), ["Web App", "Payments API"]);
+    answer(&backend, offline(), cx);
+    assert!(drawn(cx, "projects-offline"));
+    assert!(drawn(cx, "project-gw:web"));
+    // The account read, when it comes, keeps all of it: the same scope.
+    read(&workspace, account("cold-off", "p1"), cx);
+    assert_eq!(names(&workspace, cx), ["Web App", "Payments API"]);
+}
+
+#[gpui_kit::test]
 fn a_first_start_with_nothing_saved_shows_skeleton_rows(cx: &mut TestAppContext) {
     let (workspace, backend, cx) = fixture(cx);
     crate::projects_mode::save(&scope("cold", "p1"), Mode::Gateway).unwrap();

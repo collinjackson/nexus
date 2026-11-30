@@ -92,6 +92,51 @@ pub(crate) fn save_at(file: &Path, scope: &str, mode: Mode) -> Result<(), String
     nexus_desktop_core::atomic_file::write_atomic(file, &bytes).map_err(|error| error.to_string())
 }
 
+fn accounts_file() -> Option<PathBuf> {
+    crate::paths::own_data_dir().map(|dir| dir.join("projects-accounts.json"))
+}
+
+/// The account a sign-in was last read in, by the Gateway and the sign-in's marker (a hash of its token, never the
+/// token): an offline start, whose account read fails, still draws that account's mode and saved list.
+pub fn remembered(gateway: &str, marker: &str) -> Option<String> {
+    remembered_at(&accounts_file()?, gateway, marker)
+}
+
+pub fn remember(gateway: &str, marker: &str, scope: &str) -> Result<(), String> {
+    remember_at(&accounts_file().ok_or("No data folder")?, gateway, marker, scope)
+}
+
+fn account_key(gateway: &str, marker: &str) -> String {
+    format!("{}|{marker}", gateway.trim_end_matches('/'))
+}
+
+pub(crate) fn remembered_at(file: &Path, gateway: &str, marker: &str) -> Option<String> {
+    read_map::<String>(file).ok()?.remove(&account_key(gateway, marker))
+}
+
+pub(crate) fn remember_at(file: &Path, gateway: &str, marker: &str, scope: &str) -> Result<(), String> {
+    let _lock = FILE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut all: BTreeMap<String, String> = read_map(file).unwrap_or_default();
+    let key = account_key(gateway, marker);
+    if all.get(&key).map(String::as_str) == Some(scope) {
+        return Ok(());
+    }
+    all.insert(key, scope.to_string());
+    let bytes = serde_json::to_vec_pretty(&all).map_err(|error| error.to_string())?;
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+    }
+    nexus_desktop_core::atomic_file::write_atomic(file, &bytes).map_err(|error| error.to_string())
+}
+
+fn read_map<T: serde::de::DeserializeOwned>(file: &Path) -> Result<BTreeMap<String, T>, String> {
+    match std::fs::read(file) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| error.to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 fn read_all(file: &Path) -> Result<BTreeMap<String, Mode>, String> {
     match std::fs::read(file) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| error.to_string()),
@@ -160,6 +205,20 @@ mod tests {
         assert_eq!(load_at(&file, "a"), None);
         save_at(&file, "a", Mode::Local).unwrap();
         assert_eq!(load_at(&file, "a"), Some(Mode::Local));
+    }
+
+    #[test]
+    fn a_sign_in_remembers_its_account_per_gateway() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("projects-accounts.json");
+        assert_eq!(remembered_at(&file, "https://g.test", "m1"), None);
+        remember_at(&file, "https://g.test/", "m1", "https://g.test|p1|acme").unwrap();
+        remember_at(&file, "https://other.test", "m1", "https://other.test|p1|x").unwrap();
+        assert_eq!(
+            remembered_at(&file, "https://g.test", "m1").as_deref(),
+            Some("https://g.test|p1|acme")
+        );
+        assert_eq!(remembered_at(&file, "https://g.test", "m2"), None);
     }
 
     #[test]

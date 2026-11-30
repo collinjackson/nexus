@@ -12,7 +12,9 @@ use serde_json::Value;
 use super::Workspace;
 use crate::gateway::Account;
 use crate::palette::Palette;
-use crate::projects_mode::{Mode, PROBE_DEADLINE, from_probe, load, save, scope, unavailable_line};
+use crate::projects_mode::{
+    Mode, PROBE_DEADLINE, from_probe, load, remember, remembered, save, scope, unavailable_line,
+};
 
 /// The opacity of a part that is drawn but unavailable, as other unavailable controls in the app.
 const UNAVAILABLE: f32 = 0.4;
@@ -75,6 +77,12 @@ impl Workspace {
     /// The account was read. Another account or organization draws its saved mode at once, then probes once.
     pub(super) fn projects_account_read(&mut self, account: &Account, cx: &mut Context<Self>) {
         let scope = scope(self.gateway.url(), account);
+        // This sign-in's account, for an offline start whose account read fails (`projects_signed_in`).
+        if let (Some(scope), Some(marker)) = (scope.as_deref(), self.gateway.marker())
+            && let Err(error) = remember(self.gateway.url(), &marker, scope)
+        {
+            eprintln!("nexus-desktop-gpui: projects account: {error}");
+        }
         if scope.is_some() && scope == self.projects_mode.scope {
             return;
         }
@@ -82,6 +90,26 @@ impl Workspace {
         self.projects_mode.mode = scope.as_deref().and_then(load).unwrap_or_default();
         self.projects_mode.probe = None;
         // The list saved for this account draws at once; the probe reads it again (`project_store.rs`).
+        self.projects_load_snapshot();
+        self.projects_probe(cx);
+    }
+
+    /// Signed in, before the account is read: the account this sign-in was last in draws its saved mode and list at
+    /// once, and the probe reads them again. Offline, its account read fails, and this is what shows. The account read
+    /// takes over when it arrives (the same scope keeps all of it).
+    pub(super) fn projects_signed_in(&mut self, cx: &mut Context<Self>) {
+        if self.projects_mode.scope.is_some() {
+            return;
+        }
+        let Some(scope) = self
+            .gateway
+            .marker()
+            .and_then(|marker| remembered(self.gateway.url(), &marker))
+        else {
+            return;
+        };
+        self.projects_mode.mode = load(&scope).unwrap_or_default();
+        self.projects_mode.scope = Some(scope);
         self.projects_load_snapshot();
         self.projects_probe(cx);
     }

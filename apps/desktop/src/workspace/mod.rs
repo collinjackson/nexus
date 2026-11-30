@@ -1630,6 +1630,8 @@ impl Workspace {
                 {
                     self.open_code_store(&org, window, cx);
                 }
+                // The projects of the account this sign-in was last in, before (or, offline, without) its account read.
+                self.projects_signed_in(cx);
             }
             Event::Account(account) => {
                 let authority = self.pending_account_authority.take();
