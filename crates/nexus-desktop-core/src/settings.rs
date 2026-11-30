@@ -1176,6 +1176,7 @@ mod tests {
                     url: None,
                     secrets: Vec::new(),
                     tool_timeout_sec: None,
+                    plugin: None,
                 })
                 .collect(),
             ..Settings::default()
