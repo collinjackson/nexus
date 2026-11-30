@@ -68,6 +68,7 @@ pub(crate) mod commands_detach;
 mod composer;
 mod crash_prompt;
 mod crew_line;
+mod cross_project;
 mod diff_comments;
 mod drafts;
 pub(crate) mod files_detach;
@@ -130,6 +131,7 @@ mod org_scope_tests;
 mod outside_prompt;
 mod overlay;
 mod page_canvas;
+mod page_card;
 mod page_header;
 mod page_loading;
 mod page_panel;
@@ -242,6 +244,7 @@ pub(crate) use write_it::write_button;
 mod usage;
 mod usage_meter;
 mod usage_prompt;
+mod watched_row;
 mod web_sources;
 mod working_times;
 
@@ -2041,7 +2044,10 @@ impl Workspace {
                     self.composer_note = Some(note);
                 }
             }
-            Event::Library(lists) => self.library_loaded(lists),
+            Event::Library(lists) => {
+                self.library_loaded(lists);
+                self.share_pending_card(window, cx);
+            }
             Event::ChatText(Ok(chat)) => self.open_chat_text(chat, cx),
             Event::ChatText(Err(error)) => {
                 self.library_opening = None;
@@ -2294,7 +2300,7 @@ impl Workspace {
 
     /// The Nexus app's settings were saved here: the Code sessions this build runs use the new folders and prefix.
     fn settings_saved(&mut self, settings: &nexus_desktop_core::settings::Settings) {
-        crate::keep_awake::configure(settings.keep_awake.unwrap_or(true));
+        crate::keep_awake::configure(settings);
         self.agent = nexus_desktop_core::agent::configured(settings.agents_api_url.as_deref());
         if let Some(account) = self.account_gateway() {
             account.sync_machines(&self.machine_source, settings);

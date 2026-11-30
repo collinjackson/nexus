@@ -1,4 +1,5 @@
 //! A side chat has its own log, composer, approvals and draft. Its core owns the fork and Bring back semantics.
+mod budget;
 mod commands;
 mod composer;
 mod controls;
@@ -14,6 +15,8 @@ mod partials;
 mod permission;
 mod rename;
 mod render;
+mod replies;
+mod replies_view;
 mod retention;
 mod uploads;
 mod workspace;
@@ -90,6 +93,12 @@ pub(super) struct SideChat {
     recall: Option<super::prompt_history::Walk>,
     /// Files are dragged over the window, and a drop attaches them here (`Workspace::show_file_drag`).
     file_drag: bool,
+    /// The used-up budget's line for this side chat's payer (`budget.rs`).
+    budget: Option<String>,
+    /// A send held for the budget, and whether it was queued: it goes once the budget lifts.
+    held: Option<bool>,
+    /// Stacked replies to passages of side answers (`replies.rs`).
+    replies: replies::Replies,
     answers: Vec<Entity<InputState>>,
     request: Option<String>,
     permission_reason: Entity<InputState>,
@@ -149,6 +158,8 @@ impl SideChat {
             }
         });
         let model_input = cx.new(|cx| InputState::new(window, cx).placeholder("Model identifier"));
+        let (replies, mut subscriptions) = replies::Replies::new(window, cx);
+        subscriptions.push(subscription);
         let mut chat = Self {
             retired: false,
             ready: true,
@@ -189,6 +200,9 @@ impl SideChat {
             wake: None,
             recall: None,
             file_drag: false,
+            budget: None,
+            held: None,
+            replies,
             answers: vec![],
             request: None,
             permission_reason: cx.new(|cx| InputState::new(window, cx).placeholder("Reason (optional)")),
@@ -205,7 +219,7 @@ impl SideChat {
             partial_poll: None,
             partial_epoch: 0,
             partial_revision: None,
-            _subscriptions: vec![subscription],
+            _subscriptions: subscriptions,
         };
         chat.watch_commands(window, cx);
         chat
