@@ -170,7 +170,8 @@ impl Workspace {
 
     /// Whether the project cloud parts are drawn at all: only with an account, whose organization they belong to.
     fn projects_parts_shown(&self) -> bool {
-        self.account.is_some()
+        // Gateway mode before the account is read (offline): its saved projects' parts, greyed with the reason.
+        self.account.is_some() || self.projects_mode.mode().gateway()
     }
 
     /// A project's menu: Members, Setup and Secrets, after a divider; greyed with the line in Local mode.

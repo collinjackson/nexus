@@ -10,7 +10,7 @@ use gpui_kit::{Entity, Task, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 use test_backend::BackendFixture;
 
-use super::super::overlay::Overlay;
+use super::super::overlay::{Overlay, OverlaySlot as _};
 use super::super::{Auth, Workspace, machine_source::MachineSource};
 use super::{REFRESH, RETRY};
 use crate::code::CodeProject;
@@ -246,6 +246,16 @@ fn an_offline_start_with_no_account_read_draws_the_last_account_s_list(cx: &mut 
     answer(&backend, offline(), cx);
     assert!(drawn(cx, "projects-offline"));
     assert!(drawn(cx, "project-gw:web"));
+    // Its menu greys the Gateway's parts with the reason, with no account read.
+    workspace.update_in(cx, |workspace, _, cx| {
+        workspace.open_overlay(Overlay::ProjectMenu("gw:web".into()));
+        cx.notify();
+    });
+    assert!(drawn(cx, "projects:off"));
+    workspace.update_in(cx, |workspace, _, cx| {
+        workspace.overlay.close_project_menu();
+        cx.notify();
+    });
     // The account read, when it comes, keeps all of it: the same scope.
     read(&workspace, account("cold-off", "p1"), cx);
     assert_eq!(names(&workspace, cx), ["Web App", "Payments API"]);
