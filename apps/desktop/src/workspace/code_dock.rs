@@ -152,6 +152,11 @@ pub(super) struct Dock {
 }
 
 impl Dock {
+    /// The queued message being rewritten, if one is.
+    pub(super) fn rewriting(&self) -> Option<i64> {
+        self.editing.as_ref().map(|hold| hold.seq())
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Dock {
         let reason =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr("Tell the agent what to do instead (optional)")));
@@ -694,7 +699,7 @@ impl Workspace {
     }
 
     /// Marks queued message `seq` as being sent now or taken back. False when a request for it is already on its way.
-    fn begin_queue_action(&mut self, seq: i64) -> bool {
+    pub(super) fn begin_queue_action(&mut self, seq: i64) -> bool {
         self.dock_mut().is_some_and(|dock| dock.acting.insert(seq))
     }
 
@@ -1231,7 +1236,7 @@ impl Workspace {
                                 now.clone(),
                                 nexus_workbench::CONTINUE.to_string(),
                                 Default::default(),
-                                false,
+                                nexus_workbench::Arrival::Join,
                             );
                         }
                         cx.notify();

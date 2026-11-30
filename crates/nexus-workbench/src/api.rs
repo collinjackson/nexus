@@ -27,7 +27,7 @@ use crate::scripts::ProjectScript;
 use crate::store::{EventsPage, SearchHit};
 use crate::sync::Pull;
 use crate::{
-    Changes, DiffSource, DiffTargets, Emit, GitState, NewReview, NewThread, NewWorktree, Result, ThreadPatch,
+    Arrival, Changes, DiffSource, DiffTargets, Emit, GitState, NewReview, NewThread, NewWorktree, Result, ThreadPatch,
     Workbench, cleanup, clone, cloud_setup, files, mentions, project_files,
 };
 
@@ -264,6 +264,7 @@ pub const COMMANDS: &[&str] = &[
     "wb_queue_move",
     "wb_queue_hold",
     "wb_queue_steer",
+    "wb_queue_force",
     "wb_interrupt",
     "wb_task_stop",
     "wb_task_background",
@@ -650,10 +651,14 @@ struct SendArgs {
     images: Vec<Image>,
     #[serde(default)]
     files: Vec<FileInput>,
-    /// The person queued it (Ctrl+Enter): it waits for the running turn to end instead of joining it. An older host
-    /// ignores it, and the message joins the turn.
+    /// The person queued it: it waits for the running turn to end instead of joining it. An older host ignores it, and
+    /// the message joins the turn.
     #[serde(default)]
     queued: bool,
+    /// The person sent it now (Ctrl+Enter): queued, it goes next and stops the turn ([`Arrival::Force`]). An older host
+    /// ignores it, and the message waits in the queue.
+    #[serde(default)]
+    force: bool,
 }
 
 #[derive(Deserialize)]
@@ -1123,7 +1128,7 @@ impl Api {
             "wb_send" | "wb_send_files" => {
                 let a: SendArgs = args_of(name, args)?;
                 json(
-                    self.send_files_as(&a.thread_id, &a.text, a.images, a.files, a.queued)
+                    self.send_files_as(&a.thread_id, &a.text, a.images, a.files, Arrival::of(a.queued, a.force))
                         .await,
                 )
             }
@@ -1220,6 +1225,10 @@ impl Api {
             "wb_queue_steer" => {
                 let a: SeqArgs = args_of(name, args)?;
                 json(self.queue_steer(a.thread_id, a.seq).await)
+            }
+            "wb_queue_force" => {
+                let a: SeqArgs = args_of(name, args)?;
+                json(self.queue_force(a.thread_id, a.seq).await)
             }
             "wb_interrupt" => {
                 let a: ThreadArg = args_of(name, args)?;
@@ -2270,18 +2279,19 @@ impl Api {
         images: Vec<Image>,
         files: Vec<FileInput>,
     ) -> Result<()> {
-        self.send_files_as(thread_id, text, images, files, false).await
+        self.send_files_as(thread_id, text, images, files, Arrival::Join).await
     }
 
-    /// [`Api::send_files`], `queued`: the message waits for the running turn to end, editable and cancellable, rather
-    /// than joining it ([`Workbench::send_message_as`]).
+    /// [`Api::send_files`], as the person asked ([`Arrival`]): queued, the message waits for the running turn to end,
+    /// editable and cancellable, rather than joining it; forced, it goes next and stops the turn
+    /// ([`Workbench::send_message_as`]).
     pub async fn send_files_as(
         &self,
         thread_id: &str,
         text: &str,
         images: Vec<Image>,
         files: Vec<FileInput>,
-        queued: bool,
+        arrival: Arrival,
     ) -> Result<()> {
         self.wb.check_saved_provider_launch(thread_id)?;
         if !files.is_empty() && self.wb.record(thread_id)?.summary.provider.is_some() {
@@ -2291,7 +2301,7 @@ impl Api {
         let context = self.mention_context(dir, text).await;
         let (text, _) = self.prepare_files(thread_id, text, files).await?;
         self.wb
-            .send_message_as(thread_id, &text, images, &context, queued)
+            .send_message_as(thread_id, &text, images, &context, arrival)
             .await
     }
 
@@ -2351,6 +2361,12 @@ impl Api {
     pub async fn queue_steer(&self, thread_id: String, seq: i64) -> Result<()> {
         let wb = self.wb.clone();
         blocking(move || wb.queue_steer(&thread_id, seq)).await
+    }
+
+    /// Sends a queued message next, now: first in the queue, and the running turn stops ([`Workbench::queue_force`]).
+    /// Call it on the async runtime: stopping spawns the escalation timer.
+    pub async fn queue_force(&self, thread_id: String, seq: i64) -> Result<()> {
+        self.wb.queue_force(&thread_id, seq)
     }
 
     /// Stops the current turn. Call it on the async runtime: stopping spawns the escalation timer.

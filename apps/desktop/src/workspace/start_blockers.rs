@@ -850,7 +850,7 @@ mod tests {
             let palette = Palette::for_choice(ThemeChoice::Dark, gpui_kit::WindowAppearance::Dark);
             assert!(workspace.render_start_blockers(palette, cx).is_some());
             assert!(!workspace.composer_send_enabled());
-            workspace.submit_code("keep this draft".into(), false, window, cx);
+            workspace.submit_code("keep this draft".into(), nexus_workbench::Arrival::Join, window, cx);
             assert_eq!(
                 workspace.composer_note.as_deref(),
                 Some("Resolve the session setup item above before sending.")
@@ -986,7 +986,7 @@ mod tests {
             assert!(!workspace.composer_send_enabled());
             // A send pressed now is held, with no note, until plans are on and the plan is picked.
             workspace.composer_note = None;
-            workspace.submit_code("keep this draft".into(), false, window, cx);
+            workspace.submit_code("keep this draft".into(), nexus_workbench::Arrival::Join, window, cx);
             assert_eq!(workspace.composer_note, None);
             assert!(crate::setup::state::waiting(&"plans:off:send".into(), cx));
             assert!(crate::setup::state::waiting(&crate::setup::plans_off::key(), cx));

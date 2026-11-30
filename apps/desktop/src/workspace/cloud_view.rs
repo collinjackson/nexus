@@ -700,7 +700,12 @@ impl Workspace {
         match waiting.push(message) {
             Push::Late(message) => {
                 if let Some(runs) = self.runs(&session) {
-                    runs.send(session, message.text, message.attachments, false);
+                    runs.send(
+                        session,
+                        message.text,
+                        message.attachments,
+                        nexus_workbench::Arrival::Join,
+                    );
                 }
             }
             // `submit_code` stops a full queue before the composer is cleared; this is its backstop.

@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use crate::machine::{Remote, Status};
+use nexus_workbench::Arrival;
 use nexus_workbench::api::{AgentInfo, Api, CreateArgs, UpdateArgs};
 use nexus_workbench::attachments::{Chunk, FileInput, Progress};
 use nexus_workbench::cleanup::{Report, Rules};
@@ -330,28 +331,32 @@ impl Engine {
         images: Vec<Image>,
         files: Vec<FileInput>,
     ) -> Result<(), String> {
-        self.send_files_as(thread_id, text, images, files, false).await
+        self.send_files_as(thread_id, text, images, files, Arrival::Join).await
     }
 
-    /// [`Engine::send_files`], `queued`: it waits for the running turn to end rather than joining it
-    /// (`Api::send_files_as`). Sent as `queued` only when set, so a plain message reads as before on an older service.
+    /// [`Engine::send_files`], as the person asked ([`Arrival`]): queued, it waits for the running turn to end rather
+    /// than joining it; forced, it goes next and stops the turn (`Api::send_files_as`). Each flag is sent only when
+    /// set, so a plain message reads as before on an older service, and a forced one waits in its queue.
     pub async fn send_files_as(
         &self,
         thread_id: &str,
         text: &str,
         images: Vec<Image>,
         files: Vec<FileInput>,
-        queued: bool,
+        arrival: Arrival,
     ) -> Result<(), String> {
         match &self.service {
             Some(remote) => {
                 let mut args = json!({ "threadId": thread_id, "text": text, "images": images, "files": files });
-                if queued {
+                if arrival.queued() {
                     args["queued"] = Value::Bool(true);
+                }
+                if arrival == Arrival::Force {
+                    args["force"] = Value::Bool(true);
                 }
                 Self::relay::<Value>(remote, "wb_send_files", args).await.map(drop)
             }
-            None => self.api.send_files_as(thread_id, text, images, files, queued).await,
+            None => self.api.send_files_as(thread_id, text, images, files, arrival).await,
         }
     }
 
@@ -619,6 +624,17 @@ impl Engine {
                     .map(drop)
             }
             None => self.api.queue_steer(thread_id, seq).await,
+        }
+    }
+
+    pub async fn queue_force(&self, thread_id: String, seq: i64) -> Result<(), String> {
+        match &self.service {
+            Some(remote) => {
+                Self::relay::<Value>(remote, "wb_queue_force", json!({ "threadId": thread_id, "seq": seq }))
+                    .await
+                    .map(drop)
+            }
+            None => self.api.queue_force(thread_id, seq).await,
         }
     }
 

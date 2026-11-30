@@ -1539,6 +1539,40 @@ async fn codex_stop_ends_only_the_turn_under_way_and_the_queued_messages_run_nex
     let _ = std::fs::remove_dir_all(&s.root);
 }
 
+/// "Send now" on Codex's second queued message: the turn under way stops, and Codex reads that message before the one
+/// that was first in line.
+#[tokio::test]
+async fn codex_send_now_runs_a_queued_message_next_and_stops_the_turn() {
+    let s = setup("queue-force", &[]);
+    let id = create(&s, "slow work", None).await;
+    let read_at =
+        |events: &[StoredEvent], seq: i64| events.iter().position(|event| event.event == WbEvent::Read { seq });
+    wait_for(&s.workbench, &id, |events| read_at(events, 1).is_some()).await;
+    for text in ["first in line", "second in line"] {
+        s.workbench.queue(&id, text).await.unwrap_or_else(|e| panic!("{e}"));
+    }
+    let events = s.workbench.events(&id, 0).unwrap_or_default();
+    let seq = |text: &str| {
+        events
+            .iter()
+            .find(|e| matches!(&e.event, WbEvent::User { text: t, .. } if t == text))
+            .map(|e| e.seq)
+            .unwrap_or_else(|| panic!("no message {text:?}"))
+    };
+    let (first, second) = (seq("first in line"), seq("second in line"));
+    s.workbench.queue_force(&id, second).unwrap_or_else(|e| panic!("{e}"));
+    let events = wait_for(&s.workbench, &id, |events| turn_ends(events).len() == 3).await;
+    assert_eq!(
+        turn_ends(&events),
+        [TurnStatus::Interrupted, TurnStatus::Completed, TurnStatus::Completed]
+    );
+    let (forced, earlier) = (read_at(&events, second), read_at(&events, first));
+    assert!(forced.is_some() && forced < earlier, "{forced:?} {earlier:?}");
+    assert_eq!(thread(&s.workbench, &id).status, ThreadStatus::Idle);
+    s.workbench.shutdown().await;
+    let _ = std::fs::remove_dir_all(&s.root);
+}
+
 #[tokio::test]
 async fn an_interrupt_waits_for_codex_to_name_the_turn() {
     let s = setup("interrupt", &[("FAKE_CODEX_LATE_TURN", "1")]);

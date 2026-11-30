@@ -108,6 +108,7 @@ pub mod provider;
 pub mod provision;
 pub mod pty;
 pub mod pull_link;
+mod queue_force;
 mod queue_hold;
 pub mod queued_delivery;
 pub mod reader;
@@ -178,6 +179,7 @@ pub use crate::linked::results::{
 pub use crate::linked::{Halt, Limits, Link, OrchCode, OrchError, StartChild, Subsessions};
 use crate::plans::PlanUsage;
 use crate::process::Spawn;
+pub use crate::queue_force::Arrival;
 use crate::rotate::Accounts;
 use crate::store::{Reader, Store, ThreadRecord};
 
@@ -189,6 +191,8 @@ pub(crate) struct SendContext<'a> {
     lead: Option<String>,
     mentions: &'a str,
     queued: bool,
+    /// Queued, then sent next at once (`Arrival::Force`).
+    force: bool,
     creating: bool,
     /// True only when the person typed this message (`send_message`, `send_message_as`, `send_from` with no sender),
     /// not for automated `queue` wakes such as the pull request watcher. Only it resets the watch notice budget.
@@ -4003,7 +4007,8 @@ impl Workbench {
         images: Vec<Image>,
         context: &str,
     ) -> Result<()> {
-        self.send_message_as(thread_id, text, images, context, false).await
+        self.send_message_as(thread_id, text, images, context, Arrival::Join)
+            .await
     }
 
     async fn send_creation_message(
@@ -4031,16 +4036,16 @@ impl Workbench {
         .await
     }
 
-    /// [`Workbench::send_message_with`], as the person asked: `queued` (Ctrl+Enter) waits for the running turn to end
-    /// and stays editable and cancellable ([`Workbench::queue_message`]); otherwise it joins the turn under way at the
-    /// agent's next step. While no turn runs, both start one.
+    /// [`Workbench::send_message_with`], as the person asked ([`Arrival`]): queued, it waits for the running turn to end
+    /// and stays editable and cancellable; forced, it goes next and stops the turn; otherwise it joins the turn under
+    /// way at the agent's next step. While no turn runs, each starts one.
     pub async fn send_message_as(
         &self,
         thread_id: &str,
         text: &str,
         images: Vec<Image>,
         context: &str,
-        queued: bool,
+        arrival: Arrival,
     ) -> Result<()> {
         self.send_with(
             thread_id,
@@ -4050,7 +4055,8 @@ impl Workbench {
             true,
             SendContext {
                 mentions: context,
-                queued,
+                queued: arrival.queued(),
+                force: arrival == Arrival::Force,
                 typed_by_person: true,
                 ..Default::default()
             },
@@ -4098,6 +4104,7 @@ impl Workbench {
             lead,
             mentions: context,
             queued,
+            force,
             creating,
             typed_by_person,
             admitted_execution,
@@ -4242,7 +4249,11 @@ impl Workbench {
         {
             batch.keep();
         }
-        started
+        started?;
+        if force {
+            self.force_if_waiting(thread_id, user.seq)?;
+        }
+        Ok(())
     }
 
     /// Waits until the session's agent, if it is stopping or ending, has left: a message must reach a fresh agent,

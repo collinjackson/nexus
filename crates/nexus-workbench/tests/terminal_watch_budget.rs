@@ -111,9 +111,15 @@ async fn budget_caps_at_ten_queue_does_not_reset_and_person_message_resets() {
         wait_for(wb, &thread.id, |e| budget_rows(e) == expected_rows).await;
 
         if reset_kind == 0 {
-            wb.send_message_as(&thread.id, "queued by person", vec![], "", true)
-                .await
-                .expect("send_message_as");
+            wb.send_message_as(
+                &thread.id,
+                "queued by person",
+                vec![],
+                "",
+                nexus_workbench::Arrival::Queue,
+            )
+            .await
+            .expect("send_message_as");
         } else {
             wb.send_from(&thread.id, "typed via send_from", vec![], None)
                 .await

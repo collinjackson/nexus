@@ -252,27 +252,37 @@ impl Runs {
         })
     }
 
-    /// Send a message (`CodeRunner::send`): `queued` waits for the running turn to end rather than joining it.
-    pub fn send(&self, thread_id: String, text: String, attachments: crate::attachments::Draft, queued: bool) {
+    /// Send a message (`CodeRunner::send`): `arrival` says what it does while a turn runs.
+    pub fn send(
+        &self,
+        thread_id: String,
+        text: String,
+        attachments: crate::attachments::Draft,
+        arrival: nexus_workbench::Arrival,
+    ) {
         match self {
-            Runs::Here(runner) => runner.send(thread_id, text, attachments, queued),
+            Runs::Here(runner) => runner.send(thread_id, text, attachments, arrival),
             Runs::There(relay) => {
-                let (machines, machine, events) = (relay.machines.clone(), relay.machine.clone(), relay.events.clone());
+                let (relay, events) = (relay.clone(), relay.events.clone());
                 let mut place = crate::outbox::join(&thread_id);
                 crate::code_run::runtime().spawn(async move {
                     place.wait().await;
                     let sent = async {
-                        let files = machines.upload(&machine, &thread_id, &attachments).await?;
+                        let files = relay.machines.upload(&relay.machine, &thread_id, &attachments).await?;
                         let images = crate::attachments::session_images(&attachments);
                         // An older host must refuse files rather than take the text and drop them (`relayedCall`).
                         let call = if files.is_empty() { "wb_send" } else { "wb_send_files" };
                         let mut args = json!({ "threadId": thread_id, "text": text, "images": images, "files": files });
-                        // Only when set: an older host ignores it, and the message joins the turn.
-                        if queued {
+                        // Only when set: an older host ignores each, and the message joins the turn, or waits in the
+                        // queue when forced.
+                        if arrival.queued() {
                             args["queued"] = Value::Bool(true);
                         }
-                        machines
-                            .call(&machine, call, args)
+                        if arrival == nexus_workbench::Arrival::Force {
+                            args["force"] = Value::Bool(true);
+                        }
+                        relay
+                            .request(call, args)
                             .await
                             .map_err(|_| "The server's answer was lost.".to_string())?
                     };
@@ -467,6 +477,13 @@ impl Runs {
         match self {
             Runs::Here(runner) => runner.queue_steer(thread_id, seq),
             Runs::There(relay) => relay.run("wb_queue_steer", json!({ "threadId": thread_id, "seq": seq }), |_| None),
+        }
+    }
+
+    pub fn queue_force(&self, thread_id: String, seq: i64) {
+        match self {
+            Runs::Here(runner) => runner.queue_force(thread_id, seq),
+            Runs::There(relay) => relay.run("wb_queue_force", json!({ "threadId": thread_id, "seq": seq }), |_| None),
         }
     }
 

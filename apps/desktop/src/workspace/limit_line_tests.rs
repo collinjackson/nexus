@@ -89,7 +89,7 @@ fn a_send_held_for_a_used_up_budget_goes_once_another_payer_is_picked(cx: &mut g
             .composer
             .update(cx, |input, cx| input.set_value("Rerun the sweep with batch 4", window, cx));
         workspace.composer_empty = false;
-        workspace.submit_code("Rerun the sweep with batch 4".into(), false, window, cx);
+        workspace.submit_code("Rerun the sweep with batch 4".into(), nexus_workbench::Arrival::Join, window, cx);
         assert_eq!(workspace.composer_note, None, "the line says why: no note under it");
         assert!(state::waiting(&held, cx));
         assert_eq!(

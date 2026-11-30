@@ -1457,10 +1457,17 @@ impl CodeRunner {
     }
 
     /// Send a message with its attachments, as the Nexus app's `wb_send`: it starts the agent if it is not running.
-    /// While a turn runs, it joins that turn at the agent's next step, or with `queued` waits for the turn to end.
+    /// While a turn runs, `arrival` says whether it joins that turn at the agent's next step, waits for the turn to end,
+    /// or goes next and stops the turn.
     /// Files over one piece go up in pieces first (`attachments::sendable_files`). Messages to one session leave in
     /// the order they were sent (`outbox`); one that fails comes back as [`CodeEvent::Unsent`].
-    pub fn send(&self, thread_id: String, text: String, attachments: crate::attachments::Draft, queued: bool) {
+    pub fn send(
+        &self,
+        thread_id: String,
+        text: String,
+        attachments: crate::attachments::Draft,
+        arrival: nexus_workbench::Arrival,
+    ) {
         let mut place = crate::outbox::join(&thread_id);
         let (api, events) = (self.api.clone(), self.host.events());
         self.runtime.spawn(async move {
@@ -1468,7 +1475,7 @@ impl CodeRunner {
             let sent = async {
                 let files = upload(&api, &thread_id, &attachments).await?;
                 let images = crate::attachments::session_images(&attachments);
-                api.send_files_as(&thread_id, &text, images, files, queued).await
+                api.send_files_as(&thread_id, &text, images, files, arrival).await
             };
             let event = match sent.await {
                 Ok(()) => CodeEvent::Changed,
@@ -1673,6 +1680,11 @@ impl CodeRunner {
     /// Send a queued message into the running turn now ("Send now"): the agent reads it at its next step.
     pub fn queue_steer(&self, thread_id: String, seq: i64) {
         self.run(move |api| async move { api.queue_steer(thread_id, seq).await.map(|()| None) });
+    }
+
+    /// Send a queued message next, now: it goes first in the queue, and the running turn stops.
+    pub fn queue_force(&self, thread_id: String, seq: i64) {
+        self.run(move |api| async move { api.queue_force(thread_id, seq).await.map(|()| None) });
     }
 
     /// Change the session's model, effort or permission mode (`wb_thread_update`). None leaves one as it is;

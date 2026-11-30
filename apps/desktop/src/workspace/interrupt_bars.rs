@@ -70,7 +70,7 @@ impl Workspace {
                                     id.clone(),
                                     nexus_workbench::CONTINUE.to_string(),
                                     Default::default(),
-                                    false,
+                                    nexus_workbench::Arrival::Join,
                                 );
                             }
                             if let super::View::Code(view) = &mut this.view {

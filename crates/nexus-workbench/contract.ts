@@ -1469,7 +1469,7 @@ export interface Commands {
    * waits for the turn instead, editable and cancellable, and its own turn starts (`turnStart`) when the one before
    * ends. If the agent stops before reaching it, a `notice` says so and the message has to be sent again.
    */
-  wb_send: { args: { threadId: string; text: string; images: WbImage[]; files?: SentFile[]; queued?: boolean }; result: null };
+  wb_send: { args: { threadId: string; text: string; images: WbImage[]; files?: SentFile[]; queued?: boolean; force?: boolean }; result: null };
   /**
    * One piece (about 4 MB, `CHUNK_BYTES`) of a file attached in pieces. Pieces go in order, the first at `offset` 0. They are kept
    * in a temporary file; when all `size` bytes are there (and match `sha256`, the whole file's hash in hex, when given) the
@@ -1510,6 +1510,11 @@ export interface Commands {
    */
   wb_queue_hold: { args: { threadId: string; seq: number; on: boolean }; result: null };
   wb_queue_steer: { args: { threadId: string; seq: number }; result: null };
+  /**
+   * Sends a queued message next, now: it goes first in the queue, and the current turn stops, so the agent runs it as
+   * its next turn. A paused queue has no turn to stop: the message starts one, as `wb_queue_steer`.
+   */
+  wb_queue_force: { args: { threadId: string; seq: number }; result: null };
   /** Stops the current turn; the agent keeps the conversation. */
   wb_interrupt: { args: { threadId: string }; result: null };
   /**
