@@ -1613,6 +1613,8 @@ impl Gateway {
         }
         if signed_out {
             self.inner.cache.wipe();
+            // The projects snapshots (`project_store.rs`) are saved reads too.
+            crate::project_store::wipe_snapshots();
         }
         // Page addresses belong to the signed-in organization.
         if changed {

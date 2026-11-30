@@ -213,6 +213,69 @@ pub fn rename_error(error: &nexus_client::Error, to: &str, org: &str) -> String 
     format!("{lead} {why}")
 }
 
+/// The last good Gateway list per account (`projects_mode::scope`), with when it was read, so the next start draws it
+/// at once and offline. It lives apart from the saved reads (`warm_cache.rs`), which any write of the account clears.
+/// It follows the organization's local cache policy, and a sign-out wipes it as it wipes the saved reads.
+fn snapshots_file() -> Option<std::path::PathBuf> {
+    Some(crate::paths::cache_dir().join("projects-snapshots.json"))
+}
+
+fn snapshots_allowed() -> bool {
+    cfg!(test) || crate::managed::policy().allow_local_cache
+}
+
+static SNAPSHOTS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Keep `value` (the list's answer) as `scope`'s snapshot, read at `at` (ms since 1970).
+pub fn save_snapshot(scope: &str, value: &Value, at: i64) {
+    let Some(file) = snapshots_file() else { return };
+    if !snapshots_allowed() {
+        let _ = std::fs::remove_file(&file);
+        return;
+    }
+    if let Err(error) = save_snapshot_at(&file, scope, value, at) {
+        eprintln!("nexus-desktop-gpui: projects snapshot: {error}");
+    }
+}
+
+/// `scope`'s snapshot and when it was read; None with none, or with local caching off.
+pub fn load_snapshot(scope: &str) -> Option<(Value, i64)> {
+    snapshots_allowed()
+        .then(|| load_snapshot_at(&snapshots_file()?, scope))
+        .flatten()
+}
+
+/// A sign-out: no account's projects stay on disk.
+pub fn wipe_snapshots() {
+    if let Some(file) = snapshots_file() {
+        let _lock = SNAPSHOTS_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _ = std::fs::remove_file(file);
+    }
+}
+
+pub(crate) fn save_snapshot_at(file: &std::path::Path, scope: &str, value: &Value, at: i64) -> Result<(), String> {
+    let _lock = SNAPSHOTS_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut all = read_snapshots(file);
+    all.insert(scope.to_string(), serde_json::json!({ "at": at, "list": value }));
+    let bytes = serde_json::to_vec(&all).map_err(|error| error.to_string())?;
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+    }
+    nexus_desktop_core::atomic_file::write_atomic(file, &bytes).map_err(|error| error.to_string())
+}
+
+pub(crate) fn load_snapshot_at(file: &std::path::Path, scope: &str) -> Option<(Value, i64)> {
+    let entry = read_snapshots(file).remove(scope)?;
+    Some((entry.get("list")?.clone(), entry.get("at")?.as_i64()?))
+}
+
+fn read_snapshots(file: &std::path::Path) -> serde_json::Map<String, Value> {
+    std::fs::read(file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
 /// "Offline · Last updated 10:42": the time the snapshot was read, in the computer's time.
 pub fn offline_line(read_at_ms: i64) -> String {
     let time = chrono::DateTime::from_timestamp_millis(read_at_ms)

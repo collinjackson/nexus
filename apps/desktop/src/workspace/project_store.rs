@@ -135,7 +135,13 @@ impl Workspace {
     /// The saved list for the account just read, drawn before the probe answers.
     pub(super) fn projects_load_snapshot(&mut self) {
         self.project_store.forget();
-        if let Some((value, at)) = self.account_gateway().and_then(|gateway| gateway.saved(PROBE_PATH)) {
+        // The account's own snapshot (`project_store::save_snapshot`), else the saved read, which a write may have cleared.
+        let snapshot = self
+            .projects_mode
+            .scope()
+            .and_then(crate::project_store::load_snapshot)
+            .or_else(|| self.account_gateway().and_then(|gateway| gateway.saved(PROBE_PATH)));
+        if let Some((value, at)) = snapshot {
             self.project_store.take(&value, at);
         }
     }
@@ -146,7 +152,14 @@ impl Workspace {
     pub(super) fn projects_listed(&mut self, answer: Option<&nexus_client::Result<Value>>, cx: &mut Context<Self>) {
         match answer {
             Some(Ok(value)) => {
-                self.project_store.take(value, crate::code::now_ms());
+                let now = crate::code::now_ms();
+                // Kept only in Gateway mode: Local mode has no list to keep.
+                if self.project_store.take(value, now)
+                    && self.projects_mode.mode().gateway()
+                    && let Some(scope) = self.projects_mode.scope()
+                {
+                    crate::project_store::save_snapshot(scope, value, now);
+                }
             }
             Some(Err(error)) if offline(error) => self.project_store.offline = true,
             None => self.project_store.offline = true,

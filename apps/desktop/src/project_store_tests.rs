@@ -141,6 +141,20 @@ fn a_refused_rename_says_why() {
 }
 
 #[test]
+fn a_snapshot_is_kept_per_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("projects-snapshots.json");
+    assert_eq!(load_snapshot_at(&file, "a"), None);
+    save_snapshot_at(&file, "a", &json!({"data": [1]}), 10).unwrap();
+    save_snapshot_at(&file, "b", &json!({"data": [2]}), 20).unwrap();
+    save_snapshot_at(&file, "a", &json!({"data": [3]}), 30).unwrap();
+    assert_eq!(load_snapshot_at(&file, "a"), Some((json!({"data": [3]}), 30)));
+    assert_eq!(load_snapshot_at(&file, "b"), Some((json!({"data": [2]}), 20)));
+    std::fs::write(&file, b"{broken").unwrap();
+    assert_eq!(load_snapshot_at(&file, "a"), None, "a broken file reads as none");
+}
+
+#[test]
 fn the_offline_line_names_the_time_it_was_read() {
     let line = offline_line(0);
     assert!(line.starts_with("Offline · Last updated "), "{line}");
