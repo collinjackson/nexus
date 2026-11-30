@@ -15,7 +15,7 @@ Each row says what works today and what is coming.
 | Linux: Debian, Ubuntu, Fedora, openSUSE, any distribution | `.deb`, `.rpm`, AppImage | Coming. |
 | Arch Linux | AUR `nexus-desktop-bin` | Coming, with an AUR account. |
 | The CLI, macOS and Linux | `curl -fsSL https://nexus.inc/install.sh \| bash` | Works. |
-| The CLI, Windows | `irm https://api.nexus.inc/install.ps1 \| iex` | Works. |
+| The CLI, Windows (PowerShell) | `irm https://api.nexus.inc/install.ps1 \| iex` | Works. |
 | The CLI, with Homebrew | `brew install nexus-xyz/tap/nexus-cli` | Coming, when the tap is public. |
 | The CLI, Arch Linux | AUR `nexus-inc-cli-bin` | Coming, with an AUR account. |
 
@@ -85,13 +85,25 @@ The `.deb`, the `.rpm` and the AUR package install to `/opt/nexus-desktop` and p
 
 ```sh
 curl -fsSL https://nexus.inc/install.sh | bash               # macOS, Linux
+nexus auth login
 ```
+
+On Windows, run this line in PowerShell. It needs no administrator rights:
 
 ```powershell
-irm https://api.nexus.inc/install.ps1 | iex                  # Windows
+irm https://api.nexus.inc/install.ps1 | iex
 ```
 
-Then run `nexus auth login`.
+It checks the download's SHA-256 and installs `nexus.exe` in `%LOCALAPPDATA%\Nexus\bin`, on your user `PATH`.
+Open a new terminal, then run `nexus auth login`.
+To install Nexus Desktop with it, set `NEXUS_INSTALL_APP` first: `all` installs the CLI and the app, `desktop` only the app:
+
+```powershell
+$env:NEXUS_INSTALL_APP = 'all'; irm https://api.nexus.inc/install.ps1 | iex
+```
+
+The app's installer is not code-signed yet, so SmartScreen may warn.
+
 On Arch Linux, once the AUR package is published, `yay -S nexus-inc-cli-bin` installs it too.
 The AUR's `nexus-cli` and `nexus-cli-bin` are other projects.
 
@@ -149,7 +161,8 @@ The bundle identifier is `xyz.nexus.desktop-gpui`.
 
 - macOS: drag Nexus from Applications to the Trash. With Homebrew, `brew uninstall --cask --zap nexus-desktop` also
   removes its settings.
-- Windows: Settings, Apps, Nexus, Uninstall.
+- Windows: Settings, Apps, Nexus, Uninstall. For the CLI, delete `%LOCALAPPDATA%\Nexus` and remove its `bin` folder from your
+  user `PATH`.
 - Linux tarball: delete the folder and `~/.local/share/applications/nexus-desktop-gpui.desktop`.
 - Linux packages: `sudo apt remove nexus-desktop`, `sudo dnf remove nexus-desktop` or `sudo pacman -R nexus-desktop-bin`.
 
