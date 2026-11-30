@@ -1773,6 +1773,18 @@ pub(super) fn menu_row(
     label: impl Into<SharedString>,
     palette: Palette,
 ) -> Stateful<Div> {
+    menu_row_still(id, icon, label, palette)
+        .cursor_pointer()
+        .hover(|style| menu_item_hover(style, palette))
+}
+
+/// [`menu_row`] with no pointer and no hover, for a row that is drawn but unavailable.
+pub(super) fn menu_row_still(
+    id: &'static str,
+    icon: Lucide,
+    label: impl Into<SharedString>,
+    palette: Palette,
+) -> Stateful<Div> {
     let label: SharedString = label.into();
     h_flex()
         .id(id)
@@ -1780,8 +1792,6 @@ pub(super) fn menu_row(
         .px(px(8.))
         .gap(px(8.))
         .rounded(px(8.))
-        .cursor_pointer()
-        .hover(|style| menu_item_hover(style, palette))
         .child(glyph(icon, palette.icon).size(px(16.)))
         .child(label)
 }

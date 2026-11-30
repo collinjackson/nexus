@@ -17,6 +17,8 @@ use crate::projects_mode::{Mode, PROBE_DEADLINE, from_probe, load, save, scope, 
 const UNAVAILABLE: f32 = 0.4;
 /// The setup line key of the unavailable note: nobody in the app can fix it, so nothing waits on it.
 const NOTE_KEY: &str = "projects:off";
+const CLOUD_DEFAULT: &str = "Cloud by default for this project";
+const CLOUD_DEFAULT_HINT: &str = "New sessions here start in the cloud";
 
 /// One window's mode: for which account it is, and the probe running for it.
 #[derive(Default)]
@@ -131,14 +133,13 @@ impl Workspace {
         }
         let off = self.projects_unavailable();
         let rows = MENU_PARTS.iter().map(|part| {
-            let row = super::sidebar::menu_row(part.id, part.icon, part.label, palette)
-                // A click does nothing yet in either mode, and never reaches the row under the menu.
-                .on_click(|_, _, cx| cx.stop_propagation());
-            if off.is_some() {
-                unavailable(row).into_any_element()
+            let row = if off.is_some() {
+                unavailable(super::sidebar::menu_row_still(part.id, part.icon, part.label, palette))
             } else {
-                row.into_any_element()
-            }
+                super::sidebar::menu_row(part.id, part.icon, part.label, palette)
+            };
+            // A click does nothing yet in either mode, and never reaches the row under the menu.
+            row.on_click(|_, _, cx| cx.stop_propagation()).into_any_element()
         });
         Some(
             v_flex()
@@ -155,17 +156,27 @@ impl Workspace {
             return None;
         }
         let off = self.projects_unavailable();
-        let row = super::code_dock::menu_row(
-            "launch-machine-cloud-default",
-            "Cloud by default for this project".into(),
-            Some("New sessions here start in the cloud".into()),
-            false,
-            palette,
-        )
+        let row = if off.is_some() {
+            unavailable(super::code_dock::menu_row_still(
+                "launch-machine-cloud-default",
+                CLOUD_DEFAULT.into(),
+                Some(CLOUD_DEFAULT_HINT.into()),
+                false,
+                palette,
+            ))
+        } else {
+            super::code_dock::menu_row(
+                "launch-machine-cloud-default",
+                CLOUD_DEFAULT.into(),
+                Some(CLOUD_DEFAULT_HINT.into()),
+                false,
+                palette,
+            )
+        }
         .on_click(|_, _, cx| cx.stop_propagation());
         Some(match off {
             Some(line) => v_flex()
-                .child(unavailable(row))
+                .child(row)
                 .child(self.projects_note(line, palette, cx))
                 .into_any_element(),
             None => row.into_any_element(),
@@ -206,9 +217,9 @@ impl Workspace {
     }
 }
 
-/// Drawn, greyed and inert: no hover, no pointer.
+/// Drawn, greyed and inert. Pass an element with no hover style: GPUI allows one per element.
 fn unavailable(element: Stateful<Div>) -> Stateful<Div> {
-    element.opacity(UNAVAILABLE).cursor_default().hover(|style| style)
+    element.opacity(UNAVAILABLE).cursor_default()
 }
 
 #[cfg(test)]

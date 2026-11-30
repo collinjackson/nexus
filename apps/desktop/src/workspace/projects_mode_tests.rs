@@ -196,6 +196,28 @@ fn another_person_in_the_same_organization_has_their_own_mode(cx: &mut TestAppCo
     assert_eq!(saved("people", "p2"), Some(Mode::Local));
 }
 
+/// Each part is built in both modes. A greyed row once set a second hover style, and GPUI panicked when the menu
+/// opened.
+#[gpui_kit::test]
+fn every_part_builds_in_both_modes(cx: &mut TestAppContext) {
+    let (workspace, backend) = fixture(cx);
+    read(&workspace, account("parts", "p1"), cx);
+    let palette =
+        crate::palette::Palette::for_choice(crate::palette::ThemeChoice::Dark, gpui_kit::WindowAppearance::Dark);
+    let build = |workspace: &Entity<Workspace>, cx: &mut TestAppContext| {
+        workspace.update(cx, |workspace, cx| {
+            assert!(workspace.render_project_cloud_parts(palette, cx).is_some());
+            assert!(workspace.render_cloud_default_row(palette, cx).is_some());
+            assert!(workspace.render_project_status_slot("p", palette).is_some());
+        });
+    };
+    assert_eq!(mode(&workspace, cx), Mode::Local);
+    build(&workspace, cx);
+    answer(&backend, Ok(json!({"projects": []})), cx);
+    assert_eq!(mode(&workspace, cx), Mode::Gateway);
+    build(&workspace, cx);
+}
+
 #[gpui_kit::test]
 fn a_cold_start_draws_the_saved_mode_before_the_probe_answers(cx: &mut TestAppContext) {
     let (first, backend) = fixture(cx);
