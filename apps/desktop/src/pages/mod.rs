@@ -87,6 +87,8 @@ pub enum PageId {
     AgentPrivacy,
     /// Watches: what Nexus watches for the person.
     AgentWatches,
+    /// Routines: what the Assistant runs on a schedule, and each run's result.
+    AgentRoutines,
     // You: account and access.
     Referrals,
     Subscriptions,
@@ -124,7 +126,7 @@ pub enum PageId {
 }
 
 impl PageId {
-    pub const ALL: [PageId; 38] = [
+    pub const ALL: [PageId; 39] = [
         PageId::Overview,
         PageId::Usage,
         PageId::Agent,
@@ -135,6 +137,7 @@ impl PageId {
         PageId::AgentVault,
         PageId::AgentPrivacy,
         PageId::AgentWatches,
+        PageId::AgentRoutines,
         PageId::Referrals,
         PageId::Subscriptions,
         PageId::Agents,
@@ -187,6 +190,7 @@ impl PageId {
                 | PageId::AgentVault
                 | PageId::AgentPrivacy
                 | PageId::AgentWatches
+                | PageId::AgentRoutines
         )
     }
 
@@ -203,6 +207,7 @@ impl PageId {
             PageId::AgentVault => "Passwords and payments",
             PageId::AgentPrivacy => "Privacy",
             PageId::AgentWatches => "Watches",
+            PageId::AgentRoutines => "Routines",
             PageId::Referrals => "Referrals",
             PageId::Subscriptions => "Subscriptions",
             PageId::Agents => "Coding agents",
@@ -246,7 +251,8 @@ impl PageId {
             | PageId::AgentApprovals
             | PageId::AgentVault
             | PageId::AgentPrivacy
-            | PageId::AgentWatches => true,
+            | PageId::AgentWatches
+            | PageId::AgentRoutines => true,
             PageId::Referrals => referrals::NATIVE,
             PageId::Subscriptions => subscriptions::NATIVE,
             PageId::Agents => agents::NATIVE,
@@ -291,6 +297,7 @@ impl PageId {
             PageId::AgentVault => "agent?view=vault",
             PageId::AgentPrivacy => "agent?view=privacy",
             PageId::AgentWatches => "agent?view=watches",
+            PageId::AgentRoutines => "agent?view=routines",
             PageId::Referrals => "referrals",
             PageId::Subscriptions => "settings/plan-usage",
             PageId::Agents => "settings/agents",
@@ -509,7 +516,8 @@ impl PageId {
             | Self::AgentApprovals
             | Self::AgentVault
             | Self::AgentPrivacy
-            | Self::AgentWatches => Builder::account(|id, ctx, window, cx| {
+            | Self::AgentWatches
+            | Self::AgentRoutines => Builder::account(|id, ctx, window, cx| {
                 Some(assistant_views::build(
                     id,
                     ctx,

@@ -63,6 +63,14 @@ pub(super) struct Assistant {
     /// The New errand box's text for the Errands view that opens next (⇧⌘J).
     pub(super) new_errand: Option<String>,
     pub(super) _errands_read: Option<Task<()>>,
+    /// The routines as the agent API listed them last, for the sidebar's rows (`assistant_routines.rs`). Empty with
+    /// routines off.
+    pub(super) routines: Vec<nexus_desktop_core::agent_routines::Routine>,
+    /// The routine open in Routines now: its row is the current one.
+    pub(super) open_routine: Option<String>,
+    pub(super) _routines_read: Option<Task<()>>,
+    /// The read a minute after the soonest next run.
+    pub(super) _routines_next: Option<Task<()>>,
     /// The person paused the Assistant (A11·b): the row says Paused.
     pub(super) paused: bool,
     _pause: Option<Task<()>>,
@@ -161,6 +169,7 @@ impl Workspace {
             };
             self.assistant.scope = Some(scope);
             self.read_assistant_name(cx);
+            self.refresh_routines(cx);
             self.refresh_errands(cx);
             self.read_pause(cx);
         }
@@ -339,6 +348,7 @@ impl Workspace {
         if row != self.assistant.row {
             // An answer ended: it may have opened or changed an errand ("On it. New errand: …").
             if self.assistant.row.thinking && !row.thinking {
+                self.refresh_routines(cx);
                 self.refresh_errands(cx);
             }
             self.assistant.row = row;
@@ -417,6 +427,13 @@ impl Workspace {
                         .ok();
                 }
             })),
+            routines: Some(std::rc::Rc::new({
+                let this = this.clone();
+                move |noted, _, cx| {
+                    this.update(cx, |workspace, cx| workspace.routines_noted(noted, cx))
+                        .ok();
+                }
+            })),
             open_draft: Some(std::rc::Rc::new({
                 let this = this.clone();
                 move |url, window, cx| {
@@ -442,7 +459,13 @@ impl Workspace {
                 }
             }),
         };
-        self.assistant.open_errand = errand.clone();
+        // Routines opens on a routine, not an errand.
+        if id == PageId::AgentRoutines {
+            self.assistant.open_routine = errand.clone();
+            self.assistant.open_errand = None;
+        } else {
+            self.assistant.open_errand = errand.clone();
+        }
         self.assistant.open_project = moves.project.clone();
         let view = crate::pages::assistant_views::build_on(id, ctx, moves, errand, window, cx);
         // The title bar names an errand opened alone once it is read (A24·b): it redraws when that name changes only.
@@ -541,3 +564,7 @@ mod proactivity_tests;
 #[cfg(test)]
 #[path = "assistant_thread_tests.rs"]
 mod thread_tests;
+
+#[cfg(test)]
+#[path = "assistant_routines_tests.rs"]
+mod routines_tests;
