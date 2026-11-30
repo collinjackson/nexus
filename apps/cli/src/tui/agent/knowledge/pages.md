@@ -2,7 +2,10 @@
 
 A page is a standalone file that a person publishes to their Nexus organization.
 It is HTML, Markdown, or one React component. It is private until its owner shares it.
-Use a page for output that is easier to view than to read in the conversation: a report, a dashboard, a chart, a diagram, a design or a slide deck.
+Answer in chat by default.
+Create pages or boards on request, including decks and design screens.
+Length alone does not justify publication.
+Offer useful pages or boards after answering in chat. Create them only after agreement.
 
 ## Publish and change
 
@@ -23,7 +26,6 @@ nexus pages restore <page-id> 1
 - For a change that the person asks for, update the same page. Do not publish a second page.
 - `--base N` on `update` refuses the write when someone wrote a newer version than N.
 - Versions never change. A version holds at most 16 MiB, and a page keeps at most 500 versions.
-- Do not paste a long page into the conversation when a page is clearer.
 - In a Code session of Nexus for desktop, read `desktop` before you publish.
 
 ## See how it renders
