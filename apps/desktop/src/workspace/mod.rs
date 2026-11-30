@@ -3351,6 +3351,10 @@ impl Workspace {
         if !self.navigation_allowed() || (self.chat_execution.is_some() && !self.chat_binding_current(cx)) {
             return;
         }
+        // In a sub-agent's view, Stop is that agent's.
+        if self.stop_focused_agent(cx) {
+            return;
+        }
         if let View::Code(view) = &self.view
             && self.code_running()
             && let Some(runs) = self.runs(&view.id)
@@ -4259,6 +4263,10 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_model_rows();
+        // The transcript's pane is cached: a focus set while drawing draws it again on the next frame.
+        if self.sync_agent_focus() {
+            cx.notify();
+        }
         let _span = crate::watchdog::span("Workspace::render");
         self.sync_team_presence(window, cx);
         self.sync_chat_skills(cx);
