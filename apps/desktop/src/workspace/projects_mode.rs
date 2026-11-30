@@ -127,7 +127,7 @@ impl Workspace {
     }
 
     /// A project's menu: Members, Setup and Secrets, after a divider; greyed with the line in Local mode.
-    pub(super) fn render_project_cloud_parts(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_project_cloud_parts(&self, palette: Palette) -> Option<AnyElement> {
         if !self.projects_parts_shown() {
             return None;
         }
@@ -145,13 +145,13 @@ impl Workspace {
             v_flex()
                 .child(div().my(px(4.)).h(px(1.)).bg(palette.border))
                 .children(rows)
-                .when_some(off, |column, line| column.child(self.projects_note(line, palette, cx)))
+                .when_some(off, |column, line| column.child(self.projects_note(line, palette)))
                 .into_any_element(),
         )
     }
 
     /// The run-location menu's "Cloud by default for this project" row; greyed with the line in Local mode.
-    pub(super) fn render_cloud_default_row(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_cloud_default_row(&self, palette: Palette) -> Option<AnyElement> {
         if !self.projects_parts_shown() {
             return None;
         }
@@ -177,7 +177,7 @@ impl Workspace {
         Some(match off {
             Some(line) => v_flex()
                 .child(row)
-                .child(self.projects_note(line, palette, cx))
+                .child(self.projects_note(line, palette))
                 .into_any_element(),
             None => row.into_any_element(),
         })
@@ -205,15 +205,26 @@ impl Workspace {
         })
     }
 
-    /// The quiet line under unavailable parts: no button, as the team sessions' line.
-    fn projects_note(&self, line: SharedString, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        div().pt(px(4.)).child(crate::setup::quiet::info_line(
-            NOTE_KEY,
-            Lucide::Info,
-            line,
-            palette,
-            cx,
-        ))
+    /// The quiet line under unavailable parts: an info icon and muted text, no button, as the team sessions' line. A
+    /// menu is too narrow for the setup line's card, which puts its icon on a row of its own there.
+    fn projects_note(&self, line: SharedString, palette: Palette) -> impl IntoElement {
+        h_flex()
+            .debug_selector(|| NOTE_KEY.into())
+            .items_start()
+            .gap(px(8.))
+            .px(px(10.))
+            .pt(px(4.))
+            .pb(px(6.))
+            .text_size(px(12.))
+            .line_height(px(17.))
+            .text_color(palette.muted)
+            .child(
+                div()
+                    .flex_none()
+                    .pt(px(1.5))
+                    .child(Icon::new(Lucide::Info).size(px(14.)).text_color(palette.icon)),
+            )
+            .child(div().flex_1().min_w(px(0.)).child(line))
     }
 }
 

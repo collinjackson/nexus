@@ -206,8 +206,8 @@ fn every_part_builds_in_both_modes(cx: &mut TestAppContext) {
         crate::palette::Palette::for_choice(crate::palette::ThemeChoice::Dark, gpui_kit::WindowAppearance::Dark);
     let build = |workspace: &Entity<Workspace>, cx: &mut TestAppContext| {
         workspace.update(cx, |workspace, cx| {
-            assert!(workspace.render_project_cloud_parts(palette, cx).is_some());
-            assert!(workspace.render_cloud_default_row(palette, cx).is_some());
+            assert!(workspace.render_project_cloud_parts(palette).is_some());
+            assert!(workspace.render_cloud_default_row(palette).is_some());
             assert!(workspace.render_project_status_slot("p", palette).is_some());
         });
     };

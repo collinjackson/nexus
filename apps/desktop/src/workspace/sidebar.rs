@@ -1035,7 +1035,7 @@ impl Workspace {
                         }))
                         .child(pin)
                         .child(archive)
-                        .children(self.render_project_cloud_parts(palette, cx)),
+                        .children(self.render_project_cloud_parts(palette)),
                     ),
             )
             .with_priority(1),
