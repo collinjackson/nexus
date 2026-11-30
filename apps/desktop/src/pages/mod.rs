@@ -128,7 +128,7 @@ pub enum PageId {
 }
 
 impl PageId {
-    pub const ALL: [PageId; 39] = [
+    pub const ALL: [PageId; 40] = [
         PageId::Overview,
         PageId::Usage,
         PageId::Agent,
