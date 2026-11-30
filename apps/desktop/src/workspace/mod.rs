@@ -47,6 +47,7 @@ mod missing_dialog;
 mod permission_queue;
 mod project_dialog;
 mod project_drag;
+mod projects_mode;
 mod setup_fix;
 mod share_ui;
 mod warm_chat;
@@ -459,6 +460,8 @@ pub struct Workspace {
     view: View,
     /// Who is signed in and in which organization (`GET /v1/tenants/me`).
     account: Option<Account>,
+    /// Whether the organization's Gateway has projects on (`projects_mode.rs`).
+    projects_mode: projects_mode::ProjectsMode,
     terminal_identity: Option<crate::windows::retention::Identity>,
     /// This window has had an account before: a later sign-in (another Gateway or organization) may open the last
     /// place again, as a launch's first window does ([`last_place::landing`]).
@@ -1173,6 +1176,7 @@ impl Workspace {
             account_view_fixture: false,
             view: View::Chat,
             account: None,
+            projects_mode: Default::default(),
             terminal_identity: None,
             had_account: false,
             team_presence: Default::default(),
@@ -1655,6 +1659,8 @@ impl Workspace {
                 self.open_code_store(&account.org.clone(), window, cx);
                 let before = self.account.as_ref().map(|account| account.org.clone());
                 self.account_read(before.as_deref(), &account.org);
+                // Projects on or off for this organization: its saved mode now, the probe's answer later.
+                self.projects_account_read(&account, cx);
                 // A chat of the organization left behind is not this one's: sent in, it would go to the old session.
                 // The window lands as an idle one does (`last_place::landing`).
                 if self.had_account
@@ -2162,6 +2168,7 @@ impl Workspace {
         self.clear_navigation();
         self.settings.shell.positions.clear();
         self.leave_org();
+        self.projects_mode.forget();
         self.diff_comments.clear();
         self.replies.clear();
         self.forget_assistant();

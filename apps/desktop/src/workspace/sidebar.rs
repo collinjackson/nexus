@@ -804,6 +804,8 @@ impl Workspace {
                 )
                 .child(self.project_place_icon(&places, folded, palette))
                 .child(div().flex_1().min_w(px(0.)).truncate().child(project.name.clone()))
+                // The project's cloud status chip (`projects_mode.rs`): its slot, greyed while projects are off.
+                .children(self.render_project_status_slot(&project.id, palette))
                 // Status and count keep their place in the row while the actions make room on their right.
                 .when_some(hidden_state, |row, state| {
                     row.child(status_mark(&format!("project-{}", project.id), state, palette))
@@ -981,6 +983,7 @@ impl Workspace {
     }
 
     /// A project's menu (`ProjectMenu`): Pin or Unpin, and Archive. Both act on every copy of its repository (`ids`).
+    /// Under them, the project's cloud parts (`projects_mode.rs`).
     fn render_project_actions(
         &self,
         project: &code::CodeProject,
@@ -1031,7 +1034,8 @@ impl Workspace {
                             cx.notify();
                         }))
                         .child(pin)
-                        .child(archive),
+                        .child(archive)
+                        .children(self.render_project_cloud_parts(palette, cx)),
                     ),
             )
             .with_priority(1),
@@ -1763,7 +1767,12 @@ fn icon_button(id: &'static str, icon: Lucide, palette: Palette) -> Stateful<Div
         .child(glyph(icon, palette.icon).size(px(16.)))
 }
 
-fn menu_row(id: &'static str, icon: Lucide, label: impl Into<SharedString>, palette: Palette) -> Stateful<Div> {
+pub(super) fn menu_row(
+    id: &'static str,
+    icon: Lucide,
+    label: impl Into<SharedString>,
+    palette: Palette,
+) -> Stateful<Div> {
     let label: SharedString = label.into();
     h_flex()
         .id(id)

@@ -154,6 +154,13 @@ pub trait Backend: Send + Sync {
         })
     }
 
+    /// Whether this Gateway has projects on for the organization (`projects_mode.rs`): one read of the projects list,
+    /// with its status kept, so a 404 tells Local mode from a failure. The Gateway's reads go through the same
+    /// account and read-version guards as `request_typed`.
+    fn projects_probe(&self) -> DetailedRequest {
+        self.request_typed(Verb::Get, crate::projects_mode::PROBE_PATH.into(), None)
+    }
+
     /// A read that can show the scoped saved answer before it refreshes.
     fn query(&self, path: String) -> Query {
         self.request(Verb::Get, path, None).into()

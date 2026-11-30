@@ -1,0 +1,216 @@
+//! The projects mode in a window (`crate::projects_mode`): the probe after each sign-in and organization switch, and
+//! the project cloud parts it decides. In Local mode those parts are drawn greyed with one quiet line and do nothing.
+//! In Gateway mode they are drawn enabled; they open nothing yet.
+
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use super::Workspace;
+use crate::gateway::Account;
+use crate::palette::Palette;
+use crate::projects_mode::{Mode, PROBE_DEADLINE, from_probe, load, save, scope, unavailable_line};
+
+/// The opacity of a part that is drawn but unavailable, as other unavailable controls in the app.
+const UNAVAILABLE: f32 = 0.4;
+/// The setup line key of the unavailable note: nobody in the app can fix it, so nothing waits on it.
+const NOTE_KEY: &str = "projects:off";
+
+/// One window's mode: for which account it is, and the probe running for it.
+#[derive(Default)]
+pub(super) struct ProjectsMode {
+    scope: Option<String>,
+    mode: Mode,
+    probe: Option<Task<()>>,
+}
+
+impl ProjectsMode {
+    pub(super) fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    /// Signed out or on another Gateway: the next account read probes again.
+    pub(super) fn forget(&mut self) {
+        self.scope = None;
+        self.probe = None;
+    }
+}
+
+/// One of a project's cloud parts in its menu.
+struct Part {
+    id: &'static str,
+    icon: Lucide,
+    label: &'static str,
+}
+
+const MENU_PARTS: [Part; 3] = [
+    Part {
+        id: "project-members",
+        icon: Lucide::Users,
+        label: "Members",
+    },
+    Part {
+        id: "project-setup",
+        icon: Lucide::Wrench,
+        label: "Setup",
+    },
+    Part {
+        id: "project-secrets",
+        icon: Lucide::KeyRound,
+        label: "Secrets",
+    },
+];
+
+impl Workspace {
+    /// The account was read. Another account or organization draws its saved mode at once, then probes once.
+    pub(super) fn projects_account_read(&mut self, account: &Account, cx: &mut Context<Self>) {
+        let scope = scope(self.gateway.url(), account);
+        if scope.is_some() && scope == self.projects_mode.scope {
+            return;
+        }
+        self.projects_mode.scope = scope.clone();
+        self.projects_mode.mode = scope.as_deref().and_then(load).unwrap_or_default();
+        self.projects_mode.probe = None;
+        let (Some(scope), Some(gateway)) = (scope, self.account_gateway()) else {
+            return;
+        };
+        let request = gateway.projects_probe();
+        let deadline = cx.background_executor().timer(PROBE_DEADLINE);
+        self.projects_mode.probe = Some(cx.spawn(async move |this, cx| {
+            let mode = match futures::future::select(request, Box::pin(deadline)).await {
+                futures::future::Either::Left((answer, _)) => from_probe(&answer),
+                futures::future::Either::Right(_) => None,
+            };
+            let _ = this.update(cx, |this, cx| this.projects_probed(&scope, mode, cx));
+        }));
+    }
+
+    /// The probe answered for `scope`. An answer for an account or organization left meanwhile is dropped.
+    fn projects_probed(&mut self, scope: &str, mode: Option<Mode>, cx: &mut Context<Self>) {
+        if self.projects_mode.scope.as_deref() != Some(scope) {
+            return;
+        }
+        self.projects_mode.probe = None;
+        let Some(mode) = mode else {
+            return;
+        };
+        if let Err(error) = save(scope, mode) {
+            eprintln!("nexus-desktop-gpui: projects mode: {error}");
+        }
+        if self.projects_mode.mode != mode {
+            self.projects_mode.mode = mode;
+            cx.notify();
+        }
+    }
+
+    /// The one quiet line while the project cloud parts are unavailable; `None` in Gateway mode or with no account.
+    pub(super) fn projects_unavailable(&self) -> Option<SharedString> {
+        let account = self.account.as_ref()?;
+        if self.projects_mode.mode().gateway() {
+            return None;
+        }
+        let org = if account.org_name.is_empty() {
+            &account.org
+        } else {
+            &account.org_name
+        };
+        Some(unavailable_line(org).into())
+    }
+
+    /// Whether the project cloud parts are drawn at all: only with an account, whose organization they belong to.
+    fn projects_parts_shown(&self) -> bool {
+        self.account.is_some()
+    }
+
+    /// A project's menu: Members, Setup and Secrets, after a divider; greyed with the line in Local mode.
+    pub(super) fn render_project_cloud_parts(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.projects_parts_shown() {
+            return None;
+        }
+        let off = self.projects_unavailable();
+        let rows = MENU_PARTS.iter().map(|part| {
+            let row = super::sidebar::menu_row(part.id, part.icon, part.label, palette)
+                // A click does nothing yet in either mode, and never reaches the row under the menu.
+                .on_click(|_, _, cx| cx.stop_propagation());
+            if off.is_some() {
+                unavailable(row).into_any_element()
+            } else {
+                row.into_any_element()
+            }
+        });
+        Some(
+            v_flex()
+                .child(div().my(px(4.)).h(px(1.)).bg(palette.border))
+                .children(rows)
+                .when_some(off, |column, line| column.child(self.projects_note(line, palette, cx)))
+                .into_any_element(),
+        )
+    }
+
+    /// The run-location menu's "Cloud by default for this project" row; greyed with the line in Local mode.
+    pub(super) fn render_cloud_default_row(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.projects_parts_shown() {
+            return None;
+        }
+        let off = self.projects_unavailable();
+        let row = super::code_dock::menu_row(
+            "launch-machine-cloud-default",
+            "Cloud by default for this project".into(),
+            Some("New sessions here start in the cloud".into()),
+            false,
+            palette,
+        )
+        .on_click(|_, _, cx| cx.stop_propagation());
+        Some(match off {
+            Some(line) => v_flex()
+                .child(unavailable(row))
+                .child(self.projects_note(line, palette, cx))
+                .into_any_element(),
+            None => row.into_any_element(),
+        })
+    }
+
+    /// A project row's status chip slot, the size of the chip it will hold. Greyed, with the line as its tooltip, in
+    /// Local mode.
+    pub(super) fn render_project_status_slot(&self, project: &str, palette: Palette) -> Option<AnyElement> {
+        if !self.projects_parts_shown() {
+            return None;
+        }
+        let off = self.projects_unavailable();
+        let slot = h_flex()
+            .id(SharedString::from(format!("project-status-{project}")))
+            .debug_selector(|| "project-status-slot".into())
+            .flex_none()
+            .size(px(16.))
+            .justify_center()
+            .child(Icon::new(Lucide::Cloud).size(px(12.)).text_color(palette.icon));
+        Some(match off {
+            Some(line) => unavailable(slot)
+                .tooltip(move |window, cx| Tooltip::new(line.clone()).build(window, cx))
+                .into_any_element(),
+            None => slot.into_any_element(),
+        })
+    }
+
+    /// The quiet line under unavailable parts: no button, as the team sessions' line.
+    fn projects_note(&self, line: SharedString, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        div().pt(px(4.)).child(crate::setup::quiet::info_line(
+            NOTE_KEY,
+            Lucide::Info,
+            line,
+            palette,
+            cx,
+        ))
+    }
+}
+
+/// Drawn, greyed and inert: no hover, no pointer.
+fn unavailable(element: Stateful<Div>) -> Stateful<Div> {
+    element.opacity(UNAVAILABLE).cursor_default().hover(|style| style)
+}
+
+#[cfg(test)]
+#[path = "projects_mode_tests.rs"]
+mod tests;
