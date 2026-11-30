@@ -216,10 +216,18 @@ impl Workspace {
                 )
                 .debug_selector(|| "cloud-failed".into())
                 .h(px(ROW))
-                .pl(px(48.))
-                .child(tr("Couldn't load cloud sessions."))
+                .pl(px(40.))
+                // One row: the sentence gives way, Retry always shows.
                 .child(
                     div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .truncate()
+                        .child(tr("Couldn't load cloud sessions.")),
+                )
+                .child(
+                    div()
+                        .flex_none()
                         .id(SharedString::from(format!("cloud-failed-retry-{group}")))
                         .text_color(palette.foreground)
                         .cursor_pointer()
