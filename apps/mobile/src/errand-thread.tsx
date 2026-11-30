@@ -305,7 +305,7 @@ function ErrandBar({ theme, view, onMore }: { theme: Theme; view?: AgentErrandVi
       left={<SidebarButton onPress={() => navigation.dispatch(DrawerActions.openDrawer())} />}
       center={
         <View style={styles.heading} accessible accessibilityRole="header" accessibilityLabel={[title, "errand", state].filter(Boolean).join(", ")}>
-          <AssistantMark size={28} />
+          <AssistantMark size={28} state={view?.errand.status === "needs-you" ? "needs-you" : "idle"} />
           <Text style={[styles.title, { color: theme.foreground }]} numberOfLines={1} maxFontSizeMultiplier={CHROME_FONT_SCALE}>
             {title} <Text style={{ color: theme.tertiary }}>· errand</Text>
           </Text>

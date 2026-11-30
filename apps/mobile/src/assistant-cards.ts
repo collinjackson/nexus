@@ -28,6 +28,7 @@ import {
   type AgentWriteDecided,
   type AgentWriteResult,
 } from "@nexus/kit";
+import { approvalExpired, type ApprovalExpired } from "@nexus/kit/agent-edges";
 import { errandLine } from "./agent-errands";
 
 /**
@@ -102,6 +103,15 @@ export interface ApprovalCardView {
   edited: boolean;
   /** The fields Edit opens; none when the card offers no Edit. */
   edit: AgentWriteEditField[];
+}
+
+/**
+ * A card the person decides in the thread that timed out (A5·c, A1·D), at `now`: what did not happen, and that nothing
+ * was written, in the kit's words, as the web's card says it. `shownAt` (epoch ms), when the card came, names the wait.
+ * A card decided on Nexus's page may have been approved there, so it keeps its own "Expired" and makes no claim.
+ */
+export function timedOut(message: PendingMessage, now: number, shownAt?: number): ApprovalExpired | undefined {
+  return message.inChat === "approve-or-decline" ? approvalExpired(message, now, shownAt) : undefined;
 }
 
 /**

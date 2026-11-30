@@ -1,6 +1,6 @@
 import type { AgentMessage } from "@nexus/kit";
 import { describe, expect, it } from "vitest";
-import { afterEdit, approvalCard, connectCards, EDIT_UNSENT, editChanges, editStart, endedView, errandCard, lastSuggestions, ON_DESKTOP, OPENED_ERRAND, phaseAfter, sessionCards, UNSENT, type PendingMessage } from "./assistant-cards";
+import { afterEdit, approvalCard, timedOut, connectCards, EDIT_UNSENT, editChanges, editStart, endedView, errandCard, lastSuggestions, ON_DESKTOP, OPENED_ERRAND, phaseAfter, sessionCards, UNSENT, type PendingMessage } from "./assistant-cards";
 
 // The cards under Nexus's bubble on the phone: Connect (A6·e) and the approval card (A9).
 
@@ -114,6 +114,22 @@ describe("the approval card", () => {
 
   it("locks once it expired", () => {
     expect(approvalCard(pending({ inChat: "approve-or-decline", expiresAt: "2026-11-17T08:00:00Z" }), NOW)).toMatchObject({ expiry: "Expired", expired: true });
+  });
+});
+
+describe("a card that timed out (A5·c)", () => {
+  const card = pending({ inChat: "approve-or-decline", expiresAt: "2026-11-17T09:00:00Z" });
+  const at = Date.parse("2026-11-17T09:00:00Z");
+
+  it("says what did not happen, and that nothing was written, once its expiry passed", () => {
+    expect(timedOut(card, at - 1)).toBeUndefined();
+    const expired = timedOut(card, at, at - 30 * 60_000);
+    expect(expired?.line).toMatch(/^No answer in 30 minutes, so I didn’t /);
+    expect(expired?.detail).toBe("Nothing was written.");
+  });
+
+  it("makes no claim for a card decided on Nexus's page", () => {
+    expect(timedOut(pending({ inChat: "decline-only", expiresAt: "2026-11-17T09:00:00Z" }), at)).toBeUndefined();
   });
 });
 

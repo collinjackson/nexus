@@ -7,11 +7,11 @@ import { font, type Theme } from "@/theme";
 import { useAssistantName } from "@/use-assistant-name";
 
 /**
- * The Assistant's first open on the phone (the Assistant canvas's "Empty state", phone board). The profile
- * header above it is the screen's. Nexus writes first: one line and what it can read. Then come tiles, each with its
- * icon and a chevron: two starters, Connect your accounts, and See what I can do. The words are the agent API's and the
- * kit's (`agent-intro.ts`), so the phone shows what the web and desktop show. A starter sends its line; nothing here is
- * a wizard.
+ * The Assistant's first open on the phone (A19's phone boards, AIPDAsstFirst). The profile header above it is the
+ * screen's. Nexus writes first: one line and what it can read. Then up to three starters, each a tile with its icon and
+ * a chevron, and under them two quiet links on one line: Connect your accounts · See what I can do. The words are the
+ * agent API's and the kit's (`agent-intro.ts`), so the phone shows what the web and desktop show. A starter sends its
+ * line; nothing here is a wizard.
  */
 export function AgentFirstOpen({
   intro,
@@ -41,9 +41,14 @@ export function AgentFirstOpen({
         {intro.starters.slice(0, PHONE_STARTERS).map((line) => (
           <Tile key={line} icon="comment" label={line} theme={theme} disabled={disabled} onPress={() => onStart(line)} />
         ))}
-        {intro.accounts ? <Tile icon="connector" label="Connect your accounts" theme={theme} onPress={onAccounts} /> : null}
-        {intro.discover ? <Tile icon="plan" label="See what I can do" theme={theme} disabled={disabled} onPress={() => onStart(DISCOVER_LINE)} /> : null}
       </View>
+      {intro.accounts || intro.discover ? (
+        <View style={styles.links}>
+          {intro.accounts ? <QuietLink label="Connect your accounts" theme={theme} onPress={onAccounts} /> : null}
+          {intro.accounts && intro.discover ? <Text style={[styles.link, { color: theme.tertiary }]}> · </Text> : null}
+          {intro.discover ? <QuietLink label="See what I can do" theme={theme} disabled={disabled} onPress={() => onStart(DISCOVER_LINE)} /> : null}
+        </View>
+      ) : null}
     </NexusGreeting>
   );
 }
@@ -68,14 +73,36 @@ export function Tile({ icon, label, theme, disabled, onPress }: { icon: "comment
   );
 }
 
-/** The canvas's phone board draws two starters, then the connect row. */
-const PHONE_STARTERS = 2;
+/** One of A19's two quiet links: muted words, no tile. */
+function QuietLink({ label, theme, disabled, onPress }: { label: string; theme: Theme; disabled?: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={() => {
+        haptic("tap");
+        onPress();
+      }}
+      disabled={disabled}
+      hitSlop={10}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={({ pressed }) => (pressed ? styles.pressed : null)}
+    >
+      <Text style={[styles.link, { color: theme.muted }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+/** A19's phone boards draw three starters, then the two links. */
+const PHONE_STARTERS = 3;
 
 // The canvas's phone tiles: full width, 12 pt round, a hairline, 10 by 12 pt padding, 6 pt apart; the icon 10 pt from
 // the words, and a chevron at the end. At least 44 pt tall, as a touch target.
 const styles = StyleSheet.create({
   reads: { fontSize: 14, lineHeight: 19, fontFamily: font.regular, marginTop: -14, marginBottom: 16, paddingHorizontal: 4 },
-  tiles: { gap: 6, marginBottom: 20 },
+  tiles: { gap: 6, marginBottom: 12 },
+  links: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", marginBottom: 20, paddingHorizontal: 4 },
+  pressed: { opacity: 0.6 },
+  link: { fontSize: 14, lineHeight: 19, fontFamily: font.regular },
   tile: {
     minHeight: 44,
     flexDirection: "row",

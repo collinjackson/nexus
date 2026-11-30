@@ -4,6 +4,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { activityOf, subscribe } from "@/assistant-activity";
 import { chipLabel, errandsOn, inProject, stripAfter } from "@/agent-errands";
 import { AssistantMark } from "@/assistant-mark";
+import { markState } from "@/assistant-mark-state";
 import { ErrandShape } from "@/errand-shape";
 import { rowLabel, rowState, unreadPill, type RowState, type Seen } from "@/assistant-row";
 import { useAuth, useStored } from "@/auth";
@@ -86,7 +87,7 @@ export function AssistantNavRow({
       <NavRow
         leading={
           <View style={styles.markSlot}>
-            <AssistantMark size={16} thinking={thinking} />
+            <AssistantMark size={16} state={markState({ draft: thinking ? { text: "" } : undefined, needsYou: row.needsYou })} />
           </View>
         }
         label={label}

@@ -99,8 +99,11 @@ vi.mock("react-native-keyboard-controller", () => ({
 }));
 vi.mock("expo-router/drawer", () => ({ useDrawerStatus: () => "closed" }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
-vi.mock("@/assistant-mark", () => ({ AssistantMark: ({ thinking }: { thinking?: boolean }) => createElement("i", { "data-thinking": String(!!thinking) }) }));
-vi.mock("@/agent-reply", () => ({ AgentReply: ({ message }: { message: { text?: string } }) => createElement("div", null, message.text) }));
+vi.mock("@/assistant-mark", () => ({ AssistantMark: ({ state, thinking }: { state?: string; thinking?: boolean }) => createElement("i", { "data-state": state ?? (thinking ? "thinking" : "idle") }) }));
+vi.mock("@/agent-reply", () => ({
+  AgentReply: ({ message, onAskAgain }: { message: { kind: string; text?: string }; onAskAgain?: () => void }) =>
+    message.kind === "pending_action" && onAskAgain ? createElement("button", { "aria-label": "Ask again", onClick: onAskAgain }) : createElement("div", null, message.text),
+}));
 vi.mock("@/ai-consent", () => ({ agreeTo: consent, providersFor: () => [], providerName: (id: string) => id }));
 vi.mock("@/auth", () => ({
   useAuth: () => ({ agent: state.agent, org: state.org, name: "Maya Chen", orgName: "Personal" }),
@@ -359,6 +362,15 @@ it("asks `discover` for See what I can do, and opens Integrations for Connect yo
   expect(agent.ask.mock.calls[0]?.[0]).toBe("discover");
 });
 
+it("shows three starters at most, as A19's phone boards draw them", async () => {
+  stores.set("a", store());
+  const starters = ["Remind me tomorrow at 9", "Find a dinner spot for Friday", "Summarise my inbox", "Track my packages"];
+  const agent = client({ kind: "off" }, { kind: "intro", intro: { ...(INTRO as Extract<AgentIntroRead, { kind: "intro" }>).intro, starters } });
+  state.agent = agent;
+  await render();
+  expect(starters.map((line) => host.querySelector(`[aria-label="${line}"]`) !== null)).toEqual([true, true, true, false]);
+});
+
 it("reopens a kept conversation instead, and opens on the empty chat while the first open is off or seen", async () => {
   const kept = client({ kind: "off" }, INTRO);
   state.agent = kept;
@@ -379,7 +391,7 @@ it("reopens a kept conversation instead, and opens on the empty chat while the f
   }
 });
 
-it("names Nexus and where it lives, opens on the profile header, thinks until the answer starts, and asks Nexus anything", async () => {
+it("names Nexus and where it lives, opens on the profile header, thinks until the answer starts, and asks to hand off anything", async () => {
   const agent = client();
   const answer = Promise.withResolvers<AgentAsk>();
   agent.ask.mockReturnValue(answer.promise);
@@ -388,7 +400,7 @@ it("names Nexus and where it lives, opens on the profile header, thinks until th
   // The canvas's phone header: Nexus over "Personal · Assistant", and the menu's one control.
   expect(host.querySelector("header")?.textContent).toBe("NexusPersonal · Assistant");
   expect(host.querySelector('[aria-label="Nexus. Your assistant in Personal"]')?.textContent).toBe("NexusYour assistant in Personal");
-  expect(host.querySelector("input")?.getAttribute("placeholder")).toBe("Ask Nexus anything");
+  expect(host.querySelector("input")?.getAttribute("placeholder")).toBe("Hand off anything");
   // The answer being written says Thinking until its first words arrive.
   await type("Next?");
   await send();
@@ -453,7 +465,7 @@ it("opens the menu from the bar's one control, with the Assistant's settings las
   await render();
   expect(host.querySelector('[role="dialog"]')).toBeNull();
   await press("Nexus menu");
-  expect(host.querySelector('[role="dialog"]')?.textContent).toBe("New conversationAssistant settings");
+  expect(host.querySelector('[role="dialog"]')?.textContent).toBe("New conversationWatchesAssistant settings");
   await press("Assistant settings");
   expect(state.push).toHaveBeenCalledWith("/assistant-settings");
 });
@@ -469,6 +481,25 @@ it("starts a new conversation from the menu", async () => {
   await type("Fresh start");
   await send();
   expect(agent.ask.mock.calls[0]?.[1]?.conversation).toBeUndefined();
+});
+
+it("gives an approval card Ask again, which asks the question before it again (A5·c)", async () => {
+  const agent = client();
+  const expired = {
+    kind: "pending_action",
+    card: "w1",
+    write: { connector: "github", operation: "create_issue", summary: "Open an issue in acme/api", effect: "irreversible", arguments: {} },
+    inChat: "approve-or-decline",
+    expiresAt: new Date(Date.now() - 60_000).toISOString(),
+    detail: "Nothing runs until you approve it.",
+  };
+  agent.ask.mockResolvedValueOnce({ kind: "reply", reply: { status: 200, conversation: "new", messages: [expired] } } as unknown as AgentAsk);
+  state.agent = agent;
+  await render();
+  await type("File the bug");
+  await send();
+  await press("Ask again");
+  expect(agent.ask.mock.calls.map((call) => call[0])).toEqual(["File the bug", "File the bug"]);
 });
 
 it("plays the send sound as the message goes and the receive sound once, with the first words", async () => {

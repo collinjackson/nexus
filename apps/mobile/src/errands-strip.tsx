@@ -98,7 +98,7 @@ function Overview({ errands, theme }: { errands: AgentErrand[]; theme: Theme }) 
   return (
     <View style={styles.overview}>
       <View style={styles.avatar}>
-        <AssistantMark size={28} />
+        <AssistantMark size={28} state="needs-you" />
       </View>
       <View style={[styles.card, { backgroundColor: theme.fill }]} accessibilityLabel={title}>
         <Text style={[styles.cardTitle, { color: theme.foreground }]} accessibilityRole="header">

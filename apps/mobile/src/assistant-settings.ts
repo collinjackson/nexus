@@ -1,7 +1,7 @@
 /**
  * Account › Assistant on the phone (A4·B, AIPDAsstSettings): one row per section, in the desktop's order, with no
- * icons. A section with a page on the phone opens it, such as Integrations, Passwords and payments (A8) and Memory
- * (A16). Approvals (A9·g, h) opens Nexus UI's Assistant page (`/app/<org>/agent?view=…`) in the in-app browser. A
+ * icons. A section with a page on the phone opens it, such as Personality (A17), Integrations, Passwords and payments
+ * (A8) and Memory (A16). Approvals (A9·g, h) opens Nexus UI's Assistant page (`/app/<org>/agent?view=…`) in the in-app browser. A
  * section with no page yet keeps the board's place, dimmed, and says so. No React Native, so vitest runs it.
  */
 
@@ -19,7 +19,7 @@ export function assistantSections(uiLink?: (path: string) => string): AssistantS
   const soon = (label: string): AssistantSection => ({ label, detail: NOT_YET, soon: true });
   const web = (label: string, detail: string, view: string): AssistantSection => (uiLink ? { label, detail, url: uiLink(`/agent?view=${view}`) } : soon(label));
   return [
-    soon("Personality"),
+    { label: "Personality", detail: "Four presets · the controls", href: "/assistant-personality" },
     { label: "Integrations", detail: "Connections · Tools", href: "/integrations" },
     soon("Channels"),
     { label: "Proactivity", detail: "Dial · quiet hours", href: "/proactivity" },

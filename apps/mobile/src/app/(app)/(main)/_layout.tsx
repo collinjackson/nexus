@@ -71,6 +71,11 @@ export default function MainLayout() {
         <Stack.Screen name="skill/[id]" options={{ title: "" }} />
         <Stack.Screen name="policy" options={{ title: "Policy" }} />
         <Stack.Screen name="budgets" options={{ title: "Budgets" }} />
+        {/* How Nexus sounds (A17), from Account › Assistant. */}
+        <Stack.Screen name="assistant-personality" options={{ title: "Personality", ...grouped }} />
+        {/* What Nexus watches for you (A3), from the Assistant's menu. */}
+        <Stack.Screen name="assistant-watches" options={{ title: "Watches", ...grouped }} />
+        <Stack.Screen name="assistant-watch" options={{ title: "", ...grouped }} />
         {/* How often Nexus writes first (A10), from Account › Assistant. */}
         <Stack.Screen name="proactivity" options={{ title: "Proactivity", ...grouped }} />
         <Stack.Screen name="integrations" options={{ title: "Integrations" }} />

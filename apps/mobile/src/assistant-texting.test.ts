@@ -125,33 +125,28 @@ describe("the sounds", () => {
 describe("the menu", () => {
   const where = (groups: ReturnType<typeof menuRows>) => groups.map((rows) => rows.map((row) => row.action ?? row.href));
 
-  it("lists the thread's actions, the Assistant's pages, then its settings", () => {
-    expect(where(menuRows({ history: true, conversation: true, errands: true }))).toEqual([
-      ["history", "new"],
-      ["/errands", "/assistant-projects"],
-      ["/assistant-settings"],
-    ]);
+  it("lists History, the Assistant's pages, then its settings, and never New conversation (one thread)", () => {
+    expect(where(menuRows({ history: true, errands: true }))).toEqual([["history"], ["/errands", "/assistant-projects", "/assistant-watches"], ["/assistant-settings"]]);
+    expect(menuRows({ history: true, errands: true }).flat().map((row) => row.label)).not.toContain("New conversation");
   });
 
-  it("leaves out History without shared conversations, New on an empty thread, and the pages without errands", () => {
-    expect(where(menuRows({ history: false, conversation: false, errands: false }))).toEqual([["/assistant-settings"]]);
-    expect(where(menuRows({ history: false, conversation: true, errands: false }))).toEqual([["new"], ["/assistant-settings"]]);
+  it("leaves out History without shared conversations, and Errands and Projects without errands; Watches stays", () => {
+    expect(where(menuRows({ history: false, errands: false }))).toEqual([["/assistant-watches"], ["/assistant-settings"]]);
   });
 
-  it("runs the thread's actions, and opens a page's row", () => {
-    const [[history, fresh], [errands]] = menuRows({ history: true, conversation: true, errands: true });
+  it("runs the thread's action, and opens a page's row", () => {
+    const [[history], [errands]] = menuRows({ history: true, errands: true });
     const onAction = vi.fn();
     const open = vi.fn();
-    pickRow(fresh, onAction, open);
     pickRow(history, onAction, open);
     pickRow(errands, onAction, open);
-    expect(onAction.mock.calls).toEqual([["new"], ["history"]]);
+    expect(onAction.mock.calls).toEqual([["history"]]);
     expect(open.mock.calls).toEqual([["/errands"]]);
   });
 
-  it("dims History and New conversation while an answer runs, never a page", () => {
-    const [[history, fresh], [errands], [settings]] = menuRows({ history: true, conversation: true, errands: true });
-    expect([history, fresh, errands, settings].map((row) => rowDisabled(row, true))).toEqual([true, true, false, false]);
-    expect([history, fresh].map((row) => rowDisabled(row, false))).toEqual([false, false]);
+  it("dims History while an answer runs, never a page", () => {
+    const [[history], [errands], [settings]] = menuRows({ history: true, errands: true });
+    expect([history, errands, settings].map((row) => rowDisabled(row, true))).toEqual([true, false, false]);
+    expect(rowDisabled(history, false)).toBe(false);
   });
 });

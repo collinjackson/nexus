@@ -45,6 +45,7 @@ import {
 } from "./agent-projects";
 import { INTRO_PATH, INTRO_SEEN_PATH, introOf, type AgentIntroRead } from "./agent-intro";
 import { PROACTIVITY_PATH, proactivityRead, type AgentProactivityRead, type ProactivityChange } from "./agent-proactivity";
+import { WATCH_ID, WATCH_PREFIX, WATCHES_PATH, watchDetailOf, watchesRead, watchListOf, watchOfBody, type AgentWatch, type AgentWatchChange, type AgentWatchDetail, type AgentWatchesRead, type AgentWatchList } from "./agent-watches";
 import { CONTEXT_PATH, contextViewOf, MODEL_PATH, modelBody, modelViewOf, type AgentContextRef, type AgentContextView, type AgentModelView } from "./agent-composer";
 import { connectorName, connectorPurpose } from "./connector-names";
 import { PAUSE_PATH, pauseViewOf, PRIVACY_PATH, privacyViewOf, REVOKE_PATH, revokeResultOf, type AgentPauseView, type AgentPrivacyView, type AgentRevokeResult } from "./agent-privacy";
@@ -1233,6 +1234,38 @@ export function createAgentClient(options: AgentClientOptions) {
         signal,
       });
       return proactivityRead(response.status, await response.json().catch(() => undefined));
+    },
+
+    /** `GET /agent/watches` (A3, `agent-watches.ts`): the person's watches; `off` while the API keeps none. */
+    async watches(signal?: AbortSignal): Promise<AgentWatchesRead<AgentWatchList>> {
+      const response = await doFetch(`${base}${WATCHES_PATH}`, { method: "GET", headers: headers({ accept: "application/json" }), signal });
+      return watchesRead(response.status, await response.json().catch(() => undefined), watchListOf);
+    },
+
+    /** `GET /agent/watches/{id}`: one watch and every time it fired, newest first. */
+    async watch(id: string, signal?: AbortSignal): Promise<AgentWatchesRead<AgentWatchDetail>> {
+      if (!WATCH_ID.test(id)) return { kind: "failed", status: 400, error: "bad_request" };
+      const response = await doFetch(`${base}${WATCH_PREFIX}${id}`, { method: "GET", headers: headers({ accept: "application/json" }), signal });
+      return watchesRead(response.status, await response.json().catch(() => undefined), watchDetailOf);
+    },
+
+    /** `PATCH /agent/watches/{id}`: sets each field the change holds, such as `paused`. The answer is the watch now. */
+    async changeWatch(id: string, change: AgentWatchChange, signal?: AbortSignal): Promise<AgentWatchesRead<AgentWatch>> {
+      if (!WATCH_ID.test(id)) return { kind: "failed", status: 400, error: "bad_request" };
+      const response = await doFetch(`${base}${WATCH_PREFIX}${id}`, {
+        method: "PATCH",
+        headers: headers({ "content-type": "application/json", accept: "application/json" }),
+        body: JSON.stringify(change),
+        signal,
+      });
+      return watchesRead(response.status, await response.json().catch(() => undefined), watchOfBody);
+    },
+
+    /** `DELETE /agent/watches/{id}`: it stops checking and is gone. */
+    async deleteWatch(id: string, signal?: AbortSignal): Promise<AgentWatchesRead<true>> {
+      if (!WATCH_ID.test(id)) return { kind: "failed", status: 400, error: "bad_request" };
+      const response = await doFetch(`${base}${WATCH_PREFIX}${id}`, { method: "DELETE", headers: headers({ accept: "application/json" }), signal });
+      return watchesRead(response.status, await response.json().catch(() => undefined), (body) => ((body as { deleted?: unknown } | undefined)?.deleted ? true : undefined));
     },
 
     /**

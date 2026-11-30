@@ -206,6 +206,36 @@ describe("the agent client, against a fake API", () => {
     expect(await fake([], () => json(200, { level: "loud" })).proactivity()).toEqual({ kind: "failed", status: 502 });
   });
 
+  it("reads, pauses and deletes the person's watches, and says when the API keeps none (A3)", async () => {
+    const seen: Seen[] = [];
+    const watch = {
+      id: "w1",
+      target: { kind: "pull", repo: "nexus-xyz/cortex-sim", number: 482 },
+      every: true,
+      cadence: "often",
+      until: "2026-11-17T09:12:00.000Z",
+      tells: ["push", "thread"],
+      quietHours: true,
+      paused: false,
+      since: "2026-11-03T09:12:00.000Z",
+      said: "tell me when PR #482 passes",
+      link: "https://github.com/nexus-xyz/cortex-sim/pull/482",
+      lastFired: null,
+    };
+    expect(await fake(seen, () => json(200, { watches: [watch], max: 10 })).watches()).toEqual({ kind: "ok", value: { watches: [watch], max: 10 } });
+    expect(seen[0]).toMatchObject({ url: "https://agents.invalid/agent/watches", method: "GET" });
+    expect(await fake(seen, () => json(200, { watch, history: [] })).watch("w1")).toEqual({ kind: "ok", value: { watch, history: [] } });
+    expect(seen[1]).toMatchObject({ url: "https://agents.invalid/agent/watches/w1", method: "GET" });
+    expect(await fake(seen, () => json(200, { watch: { ...watch, paused: true } })).changeWatch("w1", { paused: true })).toMatchObject({ kind: "ok", value: { paused: true } });
+    expect(seen[2]).toMatchObject({ url: "https://agents.invalid/agent/watches/w1", method: "PATCH", body: JSON.stringify({ paused: true }) });
+    expect(await fake(seen, () => json(200, { deleted: "w1" })).deleteWatch("w1")).toEqual({ kind: "ok", value: true });
+    expect(seen[3]).toMatchObject({ url: "https://agents.invalid/agent/watches/w1", method: "DELETE" });
+    expect(await fake([], () => json(503, { error: "watches_off" })).watches()).toEqual({ kind: "off" });
+    const before = seen.length;
+    expect(await fake(seen, () => json(200, {})).watch("../x")).toMatchObject({ kind: "failed", status: 400 });
+    expect(seen).toHaveLength(before);
+  });
+
   it("takes a reply in one piece, as JSON", async () => {
     expect(await fake([], () => json(200, { status: 200, conversation: "c2", messages: [{ kind: "notice", topic: "t", state: "on", text: "On." }] })).ask("x")).toMatchObject({
       kind: "reply",

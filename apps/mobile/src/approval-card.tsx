@@ -1,7 +1,8 @@
 import { WRITE_EDITED_LABEL, type AgentWriteDecision, type AgentWriteEditResult, type AgentWriteResult } from "@nexus/kit";
-import { useState } from "react";
+import { untilExpiry } from "@nexus/kit/agent-edges";
+import { useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
-import { afterEdit, approvalCard, EDIT_UNSENT, editChanges, editStart, endedView, NOTHING_CHANGED, phaseAfter, UNSENT, type ApprovalPhase, type PendingMessage } from "@/assistant-cards";
+import { afterEdit, approvalCard, timedOut, EDIT_UNSENT, editChanges, editStart, endedView, NOTHING_CHANGED, phaseAfter, UNSENT, type ApprovalPhase, type PendingMessage } from "@/assistant-cards";
 import { TextInput } from "@/controls";
 import { haptic } from "@/haptics";
 import { Icon } from "@/icon";
@@ -38,17 +39,39 @@ type Editing = { values: Record<string, string>; saving: boolean; problem?: stri
  * the fields the card lists in place of To and the text. Save sends only the changed fields; the edited card replaces
  * this one, says "Edited by you", and Decline and Approve decide it as before. The To line says "new to this errand"
  * after a recipient the errand has not written to yet.
+ *
+ * Expired (A5·c, A1·D): past its expiry with no decision, a card the person decides here says what did not happen and
+ * that nothing was written, with Ask again, which sends the question before it again. No red: an expiry is not an
+ * error. It renders again at that moment. A card decided on Nexus's page keeps its quiet "Expired".
  */
-export function ApprovalCard({ message: given, theme, decide, edit }: { message: PendingMessage; theme: Theme; decide?: DecideWrite; edit?: EditWrite }) {
+export function ApprovalCard({
+  message: given,
+  theme,
+  decide,
+  edit,
+  shownAt,
+  onAskAgain,
+}: {
+  message: PendingMessage;
+  theme: Theme;
+  decide?: DecideWrite;
+  edit?: EditWrite;
+  /** When the card came (epoch ms): the expired card names the wait. */
+  shownAt?: number;
+  /** Ask again on a card that timed out: the question before it, sent again. */
+  onAskAgain?: () => void;
+}) {
   // When the card was drawn: its expiry reads from then. A decision past it is refused anyway (410).
   const [drawnAt] = useState(Date.now);
+  const now = useExpiryClock(given.expiresAt, drawnAt);
   const [phase, setPhase] = useState<ApprovalPhase>({ kind: "open" });
   const [always, setAlways] = useState(false);
   // The edited card replaces this one (A24·b).
   const [replacement, setReplacement] = useState<PendingMessage>();
   const [editing, setEditing] = useState<Editing>();
   const message = replacement ?? given;
-  const card = approvalCard(message, drawnAt, !!decide, !!edit);
+  const card = approvalCard(message, now, !!decide, !!edit);
+  const expired = timedOut(message, now, shownAt);
   const working = phase.kind === "working";
   const locked = working || card.expired;
 
@@ -88,6 +111,8 @@ export function ApprovalCard({ message: given, theme, decide, edit }: { message:
     setPhase(next);
     haptic(next.kind === "ended" && next.decided.outcome !== "failed" ? "success" : "error");
   };
+
+  if (expired && phase.kind !== "ended" && !working) return <ExpiredCard line={expired.line} detail={expired.detail} theme={theme} onAskAgain={onAskAgain} />;
 
   const shape = card.tier === "always-asks" ? styles.square : styles.dot;
   return (
@@ -204,12 +229,51 @@ export function ApprovalCard({ message: given, theme, decide, edit }: { message:
                 </Pressable>
               ) : null}
               <View style={styles.spacer} />
-              {card.expiry ? <Text style={[styles.small, { color: card.expired ? theme.danger : theme.tertiary }]}>{card.expiry}</Text> : null}
+              {card.expiry ? <Text style={[styles.small, { color: theme.tertiary }]}>{card.expiry}</Text> : null}
             </View>
           ) : null}
           {!card.decline && !card.approve ? <Text style={[styles.small, { color: theme.muted }]}>{card.detail}</Text> : null}
         </>
       )}
+    </View>
+  );
+}
+
+/**
+ * The clock a card reads its expiry from: `from` until `expiresAt`, then that moment, so the card renders again as it
+ * expires, as the web's `useApprovalExpired` does.
+ */
+function useExpiryClock(expiresAt: string | undefined, from: number): number {
+  const [now, setNow] = useState(from);
+  useEffect(() => {
+    const wait = untilExpiry(expiresAt, now);
+    if (wait === undefined) return;
+    const timer = setTimeout(() => setNow((at) => at + wait), Math.min(wait + 50, 2 ** 31 - 1));
+    return () => clearTimeout(timer);
+  }, [expiresAt, now]);
+  return now;
+}
+
+/** A card that timed out (A5·c): what did not happen, that nothing was written, and Ask again. Quiet, never red. */
+function ExpiredCard({ line, detail, theme, onAskAgain }: { line: string; detail: string; theme: Theme; onAskAgain?: () => void }) {
+  return (
+    <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]} accessibilityLabel="A write that timed out">
+      <Text style={[styles.what, { color: theme.foreground }]}>{line}</Text>
+      <Text style={[styles.small, { color: theme.muted }]}>{detail}</Text>
+      {onAskAgain ? (
+        <Pressable
+          style={styles.askAgain}
+          onPress={() => {
+            haptic("tap");
+            onAskAgain();
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Ask again"
+          hitSlop={8}
+        >
+          <Text style={[styles.small, { color: theme.foreground, fontFamily: font.medium }]}>Ask again</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -299,6 +363,7 @@ const styles = StyleSheet.create({
   buttonText: { fontSize: 15, lineHeight: 20, fontFamily: font.regular },
   foot: { flexDirection: "row", alignItems: "center", gap: 8 },
   always: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32 },
+  askAgain: { alignSelf: "flex-start", minHeight: 32, justifyContent: "center" },
   ended: { gap: 4, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth },
   // A7·f's result row: the title it made, and Open, on the fill.
   result: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 4, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 12, borderCurve: "continuous" },

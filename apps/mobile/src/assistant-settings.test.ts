@@ -6,10 +6,10 @@ import { assistantFooter, assistantSections, NOT_YET } from "./assistant-setting
 const uiLink = (path: string) => `https://nexus.inc/app/acme${path}`;
 
 describe("Account › Assistant", () => {
-  it("lists the board's eight sections, with Memory on the phone and Approvals on Nexus UI's Assistant page", () => {
+  it("lists the board's eight sections, with Personality and Memory on the phone and Approvals on Nexus UI's Assistant page", () => {
     const sections = assistantSections(uiLink);
     expect(sections.map((s) => [s.label, s.href ?? s.url ?? NOT_YET])).toEqual([
-      ["Personality", NOT_YET],
+      ["Personality", "/assistant-personality"],
       ["Integrations", "/integrations"],
       ["Channels", NOT_YET],
       ["Proactivity", "/proactivity"],

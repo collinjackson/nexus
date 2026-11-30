@@ -36,6 +36,8 @@ export function AgentReply({
   decide,
   edit,
   errandNow,
+  shownAt,
+  onAskAgain,
 }: {
   message: AgentMessage;
   name: (model: string) => string;
@@ -44,6 +46,10 @@ export function AgentReply({
   decide?: DecideWrite;
   edit?: EditWrite;
   errandNow?: (id: string) => AgentErrand | undefined;
+  /** When the reply came (epoch ms), for an expired card's wait. */
+  shownAt?: number;
+  /** Ask again on an expired card: the question before it, sent again (A5·c). */
+  onAskAgain?: () => void;
 }) {
   const assistant = useAssistantName();
   switch (message.kind) {
@@ -83,7 +89,7 @@ export function AgentReply({
       );
     }
     case "pending_action":
-      return <ApprovalCard message={message} theme={theme} decide={decide} edit={edit} />;
+      return <ApprovalCard message={message} theme={theme} decide={decide} edit={edit} shownAt={shownAt} onAskAgain={onAskAgain} />;
     case "notice": {
       // The agent opened an errand for a bigger job (A1·5): the board's line, then the errand's link card.
       const card = errandCard(message, errandNow);

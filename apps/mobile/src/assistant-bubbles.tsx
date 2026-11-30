@@ -8,6 +8,7 @@ import { OFFLINE_LINE } from "@/assistant-thread";
 import { Icon } from "@/icon";
 import { Markdown } from "@/markdown";
 import { BUBBLE, spring } from "@/motion";
+import { AssistantMark, type MarkState } from "@/assistant-mark";
 import { NexusMark } from "@/nexus-mark";
 import { font, mono, text, type Theme } from "@/theme";
 import { QuickReplies, StepLine } from "@/thread-cards";
@@ -44,14 +45,15 @@ function arriveIn(_values: EntryAnimationsValues) {
 
 /**
  * The profile header (the canvas's "Empty state"): Nexus's mark, large and unframed, its name, and where it lives, as
- * Messages shows a contact. It opens every thread and stays as the start of its history.
+ * Messages shows a contact. It opens every thread and stays as the start of its history. The mark takes A13's
+ * states (`assistant-mark-state.ts`): dimmed offline, thinking and typing while an answer is written.
  */
-export function ProfileHeader({ org, theme }: { org?: string; theme: Theme }) {
+export function ProfileHeader({ org, theme, state }: { org?: string; theme: Theme; state?: MarkState }) {
   const assistant = useAssistantName();
   const where = org ? `Your assistant in ${org}` : "Your assistant";
   return (
     <View style={styles.profile} accessible accessibilityRole="header" accessibilityLabel={`${assistant}. ${where}`}>
-      <NexusMark size={56} />
+      <AssistantMark size={56} state={state} />
       <Text style={[styles.profileName, { color: theme.foreground }]}>{assistant}</Text>
       <Text style={[styles.profileWhere, { color: theme.muted }]}>{where}</Text>
     </View>
@@ -145,6 +147,8 @@ export function NexusTurn({
   replies,
   onReply,
   errandNow,
+  shownAt,
+  onAskAgain,
 }: {
   messages: AgentMessage[];
   name: (model: string) => string;
@@ -157,11 +161,14 @@ export function NexusTurn({
   replies?: readonly string[];
   onReply?: (reply: string) => void;
   errandNow?: (id: string) => AgentErrand | undefined;
+  /** When the turn came (epoch ms), and Ask again for an expired card in it (A5·c). */
+  shownAt?: number;
+  onAskAgain?: () => void;
 }) {
   return (
     <NexusSide fresh={fresh}>
       {messages.map((message, i) => (
-        <AgentReply key={i} message={message} name={name} theme={theme} line={line} decide={decide} edit={edit} errandNow={errandNow} />
+        <AgentReply key={i} message={message} name={name} theme={theme} line={line} decide={decide} edit={edit} errandNow={errandNow} shownAt={shownAt} onAskAgain={onAskAgain} />
       ))}
       {replies?.length && onReply ? (
         <View style={styles.replies}>

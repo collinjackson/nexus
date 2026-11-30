@@ -15,6 +15,7 @@ import { markSeen, setStreaming } from "@/assistant-activity";
 import { DayMarker, NexusDraft, NexusGreeting, NexusTurn, OfflineLine, PersonBubble, ProfileHeader } from "@/assistant-bubbles";
 import { handedWords } from "@/assistant-handoff";
 import { menuRows, type MenuAction } from "@/assistant-menu";
+import { markState } from "@/assistant-mark-state";
 import { AssistantMenu } from "@/assistant-menu-view";
 import type { Seen } from "@/assistant-row";
 import { chime } from "@/assistant-sounds";
@@ -58,6 +59,11 @@ const INPUT_PAD = 22;
 const NEAR_END = 48;
 /** The dock's height before it is measured: the composer's padding (6 + 4 + 6), its 44 pt row, and the line under it. */
 const ONE_LINE_DOCK = 6 + 4 + 44 + 6 + 6 + 17;
+/**
+ * The composer's placeholder: A2·A's first words. The board goes on with "/ skills · @ context"; the phone's Assistant
+ * composer has neither menu yet, so it does not promise them.
+ */
+const PLACEHOLDER = "Hand off anything";
 /** Errands and Projects in the menu, in a build with errands. */
 const ERRANDS = errandsOn(process.env.EXPO_PUBLIC_NEXUS_AGENT_ERRANDS);
 
@@ -83,7 +89,7 @@ const ERRANDS = errandsOn(process.env.EXPO_PUBLIC_NEXUS_AGENT_ERRANDS);
  * day (`assistant-texting.ts`). There is no avatar and no Delivered or Read. A message that was not sent says so, with
  * Retry. A send that fails at the network marks the screen offline: it says so, keeps what you send, and sends it when
  * the agent API answers again (`assistant-thread.ts`, `use-reachable.ts`). Search hands words over in `ask`, and the
- * screen sends them once. The composer reads "Ask Nexus anything". A light haptic and a quiet sound play on send and
+ * screen sends them once. The composer reads "Hand off anything" (A2·A). A light haptic and a quiet sound play on send and
  * on receive, muted in Account › Assistant (`assistant-sounds.ts`). Send shows once there is text.
  *
  * With no conversation kept, the empty chat is the first open (A19), when the agent API has it: the same line and
@@ -584,7 +590,7 @@ function AgentChat({ agent, handed }: { agent: AgentClient; handed?: string }) {
           accessibilityLabel="Conversation"
         >
           {/* The profile header: the start of the thread's history, always first. */}
-          <ProfileHeader org={orgName} theme={theme} />
+          <ProfileHeader org={orgName} theme={theme} state={markState({ offline, draft })} />
           {/* Errands on top (A12), behind EXPO_PUBLIC_NEXUS_AGENT_ERRANDS: read again as each answer lands. */}
           <ErrandsStrip agent={agent} revision={entries.length} />
           {/* Today's brief (A1·A): the thread's first message, unless another conversation is open. */}
@@ -612,6 +618,9 @@ function AgentChat({ agent, handed }: { agent: AgentClient; handed?: string }) {
             const place = places[i];
             const day = place.day ? <DayMarker label={place.day} theme={theme} /> : null;
             const isFresh = fresh.current.has(entry.id);
+            // Ask again on an expired card (A5·c): the question just before this turn, sent again.
+            const asked = entries[i - 1];
+            const askAgain = asked?.role === "user" && !busy && !loading ? () => void send(asked.text, "typed") : undefined;
             return entry.role === "user" ? (
               <Fragment key={entry.id}>
                 {day}
@@ -638,6 +647,8 @@ function AgentChat({ agent, handed }: { agent: AgentClient; handed?: string }) {
                   errandNow={errandNow}
                   replies={entry === lastEntry ? replies : undefined}
                   onReply={(reply) => void send(reply, "reply")}
+                  shownAt={times[entry.id]}
+                  onAskAgain={askAgain}
                 />
               </Fragment>
             );
@@ -679,7 +690,7 @@ function AgentChat({ agent, handed }: { agent: AgentClient; handed?: string }) {
                 onFocus={() => setFocused(true)}
                 onBlur={() => setFocused(false)}
                 onContentSizeChange={(e) => setLines(linesOf(e.nativeEvent.contentSize.height - INPUT_PAD))}
-                placeholder={`Ask ${assistant} anything`}
+                placeholder={PLACEHOLDER}
                 placeholderTextColor={theme.muted}
                 multiline
                 maxLength={AGENT_MAX_CHARS}
