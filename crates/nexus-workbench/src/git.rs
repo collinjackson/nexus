@@ -1421,8 +1421,7 @@ pub fn pull_request_template(dir: &Path, max: usize) -> Option<String> {
 }
 
 /// Commits everything in `dir` that changed, as the person's own git identity (their hooks run). False: nothing to commit.
-/// `marked`: in a nexus-xyz repository the commit names Nexus as a co-author, as a session's own commits do
-/// ([`crate::Host::marks_commits`]).
+/// `marked`: the commit names Nexus as a co-author, as a session's own commits do ([`crate::Host::marks_commits`]).
 pub fn commit_all(dir: &Path, message: &str, marked: bool) -> Result<bool, String> {
     use nexus_client::commit_trailer::{Surface, VARIABLE, parameters};
     if git(dir, &["status", "--porcelain"])?.is_empty() {

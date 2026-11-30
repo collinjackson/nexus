@@ -471,13 +471,14 @@ impl Host for HeadlessHost {
             readings
         })
     }
+    /// Every signed-in person, unless they turned it off in their global git config.
     fn marks_commits(&self) -> BoxFuture<'static, bool> {
-        let client = self.client();
+        let signed_in = self.client().is_some();
         Box::pin(async move {
-            match client {
-                Some(client) => commit_trailer::desktop_eligible(&client).await,
-                None => false,
-            }
+            signed_in
+                && tokio::task::spawn_blocking(commit_trailer::enabled)
+                    .await
+                    .unwrap_or(false)
         })
     }
     /// The app's own switch ([`crate::local::set_antigravity_sandbox`]): on, agy runs with `--sandbox` here too.
@@ -608,9 +609,6 @@ impl Host for HeadlessHost {
                     .unwrap_or_default(),
                 None => Vec::new(),
             };
-            // Every Nexus organization member qualifies, including people without a staff marker or Nexus email.
-            // The hook still limits attribution to nexus-xyz repositories.
-            let eligible = commit_trailer::desktop_eligible(&client).await;
             if request.agent == SessionAgent::Nexus {
                 // Checked at every start, never from a cache: a `nexus` installed or replaced since counts now.
                 let mut env = agent_env(&shell);
@@ -624,9 +622,8 @@ impl Host for HeadlessHost {
                         request.agent.as_str().into(),
                     );
                 }
-                if eligible {
-                    commit_trailer::mark(&mut env, Surface::Desktop);
-                }
+                // Every signed-in person's commits name Nexus as a co-author, unless they turned it off.
+                commit_trailer::mark(&mut env, Surface::Desktop);
                 env.extend(fence_env.iter().cloned());
                 let runtime = tokio::task::spawn_blocking({
                     let env = env.clone();
@@ -768,7 +765,6 @@ impl Host for HeadlessHost {
                 client_agent,
                 &program,
                 &data,
-                eligible,
                 LaunchOptions {
                     core_url: &gateway,
                     api_key: &token,
