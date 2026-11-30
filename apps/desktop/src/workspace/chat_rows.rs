@@ -346,7 +346,11 @@ impl Workspace {
         let mut rows: Vec<AnyElement> = Vec::new();
         // While it folds shut, it keeps its rows until the motion ends. Their moving marks fold and fade with them
         // (`sidebar_marks::in_place_while`).
+        // Gateway projects hidden on this computer wait here first, each with Show (`gateway_rows.rs`).
+        let hidden = self.render_hidden_gateway_rows(palette, cx);
+        let hidden_any = !hidden.is_empty();
         if expansion.visible() {
+            rows.extend(hidden);
             super::sidebar_marks::in_place_while(expansion.moving(), || {
                 match &self.archived_chats {
                     None => rows.push(note("Loading…", palette)),
@@ -362,7 +366,10 @@ impl Workspace {
                     self.drag_row(row, session, super::session_drag::Place::Archived, 0, None, palette, cx)
                 }));
             });
-            if matches!(&self.archived_chats, Some(Ok(chats)) if chats.is_empty()) && self.archived_code.is_empty() {
+            if matches!(&self.archived_chats, Some(Ok(chats)) if chats.is_empty())
+                && self.archived_code.is_empty()
+                && !hidden_any
+            {
                 rows.push(note("Nothing archived", palette));
             }
         }

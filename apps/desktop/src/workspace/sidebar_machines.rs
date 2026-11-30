@@ -115,7 +115,8 @@ impl Workspace {
                 let repo = machine_repo_key(machine);
                 match key {
                     Some(key) => repo.as_deref() == Some(key),
-                    None => repo.is_none_or(|repo| !listed.contains(&repo)),
+                    // In Gateway mode a repository a Gateway project lists files in that project's group.
+                    None => repo.is_none_or(|repo| !listed.contains(&repo) && !self.gateway_lists(&repo)),
                 }
             })
             .collect()

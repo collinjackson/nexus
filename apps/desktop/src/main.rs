@@ -82,6 +82,7 @@ mod pr_watch;
 mod prefs;
 mod project_commands;
 mod project_groups;
+mod project_store;
 mod projects_mode;
 mod pull_page;
 mod record;

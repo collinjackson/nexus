@@ -7,6 +7,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use serde_json::Value;
 
 use super::Workspace;
 use crate::gateway::Account;
@@ -31,6 +32,11 @@ pub(super) struct ProjectsMode {
 impl ProjectsMode {
     pub(super) fn mode(&self) -> Mode {
         self.mode
+    }
+
+    /// The Gateway, person and organization the mode is for (`projects_mode::scope`).
+    pub(super) fn scope(&self) -> Option<&str> {
+        self.scope.as_deref()
     }
 
     /// Signed out or on another Gateway: the next account read probes again.
@@ -75,36 +81,49 @@ impl Workspace {
         self.projects_mode.scope = scope.clone();
         self.projects_mode.mode = scope.as_deref().and_then(load).unwrap_or_default();
         self.projects_mode.probe = None;
-        let (Some(scope), Some(gateway)) = (scope, self.account_gateway()) else {
+        // The list saved for this account draws at once; the probe reads it again (`project_store.rs`).
+        self.projects_load_snapshot();
+        self.projects_probe(cx);
+    }
+
+    /// Read the list again, unless a read is on its way.
+    pub(super) fn projects_refresh(&mut self, cx: &mut Context<Self>) {
+        if self.projects_mode.probe.is_none() {
+            self.projects_probe(cx);
+        }
+    }
+
+    /// One read of `GET /v1/projects`: it decides the mode and, in Gateway mode, is the list.
+    fn projects_probe(&mut self, cx: &mut Context<Self>) {
+        let (Some(scope), Some(gateway)) = (self.projects_mode.scope.clone(), self.account_gateway()) else {
             return;
         };
         let request = gateway.projects_probe();
         let deadline = cx.background_executor().timer(PROBE_DEADLINE);
         self.projects_mode.probe = Some(cx.spawn(async move |this, cx| {
-            let mode = match futures::future::select(request, Box::pin(deadline)).await {
-                futures::future::Either::Left((answer, _)) => from_probe(&answer),
+            let answer = match futures::future::select(request, Box::pin(deadline)).await {
+                futures::future::Either::Left((answer, _)) => Some(answer),
                 futures::future::Either::Right(_) => None,
             };
-            let _ = this.update(cx, |this, cx| this.projects_probed(&scope, mode, cx));
+            let _ = this.update(cx, |this, cx| this.projects_probed(&scope, answer, cx));
         }));
     }
 
-    /// The probe answered for `scope`. An answer for an account or organization left meanwhile is dropped.
-    fn projects_probed(&mut self, scope: &str, mode: Option<Mode>, cx: &mut Context<Self>) {
+    /// The probe answered for `scope` (None: past its deadline). An answer for an account or organization left
+    /// meanwhile is dropped.
+    fn projects_probed(&mut self, scope: &str, answer: Option<nexus_client::Result<Value>>, cx: &mut Context<Self>) {
         if self.projects_mode.scope.as_deref() != Some(scope) {
             return;
         }
         self.projects_mode.probe = None;
-        let Some(mode) = mode else {
-            return;
-        };
-        if let Err(error) = save(scope, mode) {
-            eprintln!("nexus-desktop-gpui: projects mode: {error}");
-        }
-        if self.projects_mode.mode != mode {
+        if let Some(mode) = answer.as_ref().and_then(from_probe) {
+            if let Err(error) = save(scope, mode) {
+                eprintln!("nexus-desktop-gpui: projects mode: {error}");
+            }
             self.projects_mode.mode = mode;
-            cx.notify();
         }
+        self.projects_listed(answer.as_ref(), cx);
+        cx.notify();
     }
 
     /// The one quiet line while the project cloud parts are unavailable; `None` in Gateway mode or with no account.
@@ -131,7 +150,11 @@ impl Workspace {
         if !self.projects_parts_shown() {
             return None;
         }
-        let off = self.projects_unavailable();
+        // Off in Local mode; in Gateway mode, off while offline, with the reason (`project_store.rs`).
+        let off = self.projects_unavailable().or_else(|| {
+            self.projects_offline()
+                .then(|| super::gateway_rows::OFFLINE_REASON.into())
+        });
         let rows = MENU_PARTS.iter().map(|part| {
             let row = if off.is_some() {
                 unavailable(super::sidebar::menu_row_still(part.id, part.icon, part.label, palette))

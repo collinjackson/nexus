@@ -197,6 +197,11 @@ impl AccountGateway {
             .unwrap_or_else(|| account_changed().into())
     }
 
+    /// This account's saved answer to `path`, and when it was saved (`Backend::saved`).
+    pub(crate) fn saved(&self, path: &str) -> Option<(Value, i64)> {
+        self.dispatch(|gate| gate.saved(path)).flatten()
+    }
+
     pub(crate) fn skill_query(&self) -> Query {
         self.dispatch(|gate| gate.skill_query())
             .unwrap_or_else(|| account_changed().into())

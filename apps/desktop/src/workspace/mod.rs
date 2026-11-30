@@ -40,6 +40,8 @@ mod code_media;
 mod code_pages;
 mod code_recovery;
 mod gateway_chat;
+mod gateway_groups;
+mod gateway_rows;
 mod kept_chats;
 mod launch_motion;
 mod live_chat;
@@ -47,6 +49,7 @@ mod missing_dialog;
 mod permission_queue;
 mod project_dialog;
 mod project_drag;
+mod project_store;
 mod projects_mode;
 mod setup_fix;
 mod share_ui;
@@ -462,6 +465,10 @@ pub struct Workspace {
     account: Option<Account>,
     /// Whether the organization's Gateway has projects on (`projects_mode.rs`).
     projects_mode: projects_mode::ProjectsMode,
+    /// The projects the sidebar lists in Gateway mode (`project_store.rs`).
+    project_store: project_store::ProjectStore,
+    /// A Gateway project's name being edited in its row (`gateway_rows.rs`).
+    project_renaming: Option<gateway_rows::ProjectRenaming>,
     terminal_identity: Option<crate::windows::retention::Identity>,
     /// This window has had an account before: a later sign-in (another Gateway or organization) may open the last
     /// place again, as a launch's first window does ([`last_place::landing`]).
@@ -1177,6 +1184,8 @@ impl Workspace {
             view: View::Chat,
             account: None,
             projects_mode: Default::default(),
+            project_store: Default::default(),
+            project_renaming: None,
             terminal_identity: None,
             had_account: false,
             team_presence: Default::default(),
@@ -2169,6 +2178,7 @@ impl Workspace {
         self.settings.shell.positions.clear();
         self.leave_org();
         self.projects_mode.forget();
+        self.project_store.forget();
         self.diff_comments.clear();
         self.replies.clear();
         self.forget_assistant();
@@ -2617,6 +2627,8 @@ impl Workspace {
                 this.code_refresh = None;
                 this.code_overview_loaded = true;
                 this.projects = projects;
+                // A folder added or a remote changed: its link to a Gateway project follows (`project_store.rs`).
+                this.sync_project_links();
                 this.code_error = local_error.map(Into::into);
                 // A project can be selected after this read started. Let the queued read validate that selection.
                 if !this.code_refresh_again {

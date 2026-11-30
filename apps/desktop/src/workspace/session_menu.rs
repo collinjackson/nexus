@@ -297,6 +297,9 @@ impl Workspace {
         // A session on a cloud machine shows a cloud for its idle mark, and its machine's state before its age.
         let cloud = self.cloud_machine_running(&session.id);
         let machine_state = cloud.and_then(|machine| super::sidebar_machines::machine_state_mark(machine, palette));
+        // In a Gateway project's group, cloud is the default: a cloud session shows no cloud, and a session on this
+        // computer is tagged "local" (P-154).
+        let gateway_here = self.gateway_session_here(&session.id);
         let tail = h_flex()
             .flex_none()
             .h_full()
@@ -313,6 +316,9 @@ impl Workspace {
                         )
                     })
                     .when_some(pull_badge(&session.id, palette), |age, badge| age.child(badge))
+                    .when(gateway_here == Some(true), |tail| {
+                        tail.child(super::gateway_rows::local_tag(palette))
+                    })
                     .children(machine_state)
                     // While the session works or waits on the person, the row says so in place of its age. Work left
                     // in the background keeps the age: the status mark shows it, and the hover card counts it.
@@ -331,7 +337,9 @@ impl Workspace {
             ));
         let picked = self.sidebar_filter.picked.has(&session.id);
         let mark_element = match cloud {
-            Some(_) if mark == crate::code::Status::Idle => super::sidebar_machines::cloud_glyph(palette),
+            Some(_) if mark == crate::code::Status::Idle && gateway_here.is_none() => {
+                super::sidebar_machines::cloud_glyph(palette)
+            }
             _ => super::sidebar::status_mark(&session.id, mark, palette),
         };
         let row = thread_row_marked(
