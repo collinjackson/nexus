@@ -44,6 +44,8 @@ pub(super) struct NewProject {
     pub linked: Load<Vec<LinkedRepo>>,
     pub people: Load<Vec<Candidate>>,
     pub teams: Load<Vec<Candidate>>,
+    /// When the dialog opened: its fade-in counts from here (`dialog_reveal`).
+    pub opened: std::time::Instant,
     restore: Option<FocusHandle>,
     _tasks: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -124,6 +126,7 @@ impl Workspace {
             linked: Load::Loading,
             people: Load::Loading,
             teams: Load::Loading,
+            opened: cx.background_executor().now(),
             restore,
             _tasks: tasks,
             _subscriptions: subscriptions,

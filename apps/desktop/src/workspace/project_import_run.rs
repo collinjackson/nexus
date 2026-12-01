@@ -72,6 +72,8 @@ pub(super) struct ImportSheet {
     /// A refused name's field, by local id.
     pub names: HashMap<String, Entity<InputState>>,
     pub phase: Phase,
+    /// When the sheet opened: its fade-in counts from here (`dialog_reveal`).
+    pub opened: std::time::Instant,
     restore: Option<FocusHandle>,
     task: Option<Task<()>>,
 }
@@ -276,6 +278,7 @@ impl Workspace {
             runs: HashMap::new(),
             names,
             phase: Phase::Review,
+            opened: cx.background_executor().now(),
             restore: window.focused(cx),
             task,
         });

@@ -74,6 +74,43 @@ fn made(id: &str, name: &str) -> nexus_client::Result<serde_json::Value> {
     Ok(json!({"id": id, "name": name, "role": "admin", "ownerKind": "org", "repos": []}))
 }
 
+#[test]
+fn the_fade_counts_from_the_open_time_and_ends_solid() {
+    use super::new_project_view::dialog_reveal;
+    use std::time::Duration;
+    let opened = std::time::Instant::now();
+    assert_eq!(dialog_reveal(opened, opened), 0.);
+    let half = dialog_reveal(opened, opened + crate::motion::UI_LONG / 2);
+    assert!(half > 0. && half < 1., "halfway is part way in: {half}");
+    assert_eq!(dialog_reveal(opened, opened + crate::motion::UI_LONG), 1.);
+    // However the frames fell, once its time is up the dialog is solid.
+    assert_eq!(dialog_reveal(opened, opened + Duration::from_secs(60)), 1.);
+}
+
+#[gpui_kit::test]
+fn the_dialog_opens_solid_and_centred_in_the_window(cx: &mut TestAppContext) {
+    let (workspace, backend, cx) = fixture(cx);
+    gateway(&workspace, &backend, "centred", cx);
+    open(&workspace, &backend, cx);
+    cx.executor().advance_clock(crate::motion::UI_LONG * 2);
+    cx.run_until_parked();
+    assert!(drawn(cx, "new-project"));
+    let reveal = workspace.update_in(cx, |workspace, _, cx| {
+        super::new_project_view::dialog_reveal(
+            workspace.new_project.as_ref().unwrap().opened,
+            cx.background_executor().now(),
+        )
+    });
+    assert_eq!(reveal, 1.);
+    let panel = cx.debug_bounds("new-project").unwrap();
+    let window = cx.update(|window, _| window.viewport_size());
+    let (above, below) = (panel.top(), window.height - panel.bottom());
+    assert!(
+        (above - below).abs() <= gpui_kit::px(1.),
+        "centred: {above:?} above, {below:?} below"
+    );
+}
+
 #[gpui_kit::test]
 fn a_new_project_is_made_with_its_repo_and_member_then_opens(cx: &mut TestAppContext) {
     let (workspace, backend, cx) = fixture(cx);

@@ -1,5 +1,5 @@
-//! How New project looks (design `pag_efI7bKnKBTc3`, M4): the Add a project shell (520 wide, a fixed top, it fades in
-//! and rises 8 px), a name, Acme or Only me, the repositories as chips with their picker, people and teams with
+//! How New project looks (design `pag_efI7bKnKBTc3`, M4): the Add a project shell (520 wide, centred in the window, it
+//! fades in and rises 8 px), a name, Acme or Only me, the repositories as chips with their picker, people and teams with
 //! theirs, and a footer that is always there. While it saves, the footer names the step; a made project with a step
 //! missing says what, with Retry for only that.
 
@@ -50,14 +50,28 @@ pub(super) fn line(
         .child(div().flex_1().min_w(px(0.)).child(text.into()))
 }
 
-/// The overlay and the panel every dialog of this kind uses; `width` is 520 for New project, 600 for Import.
+/// How far a dialog opened at `opened` has come in: 0 when it opens, 1 once `motion::UI_LONG` has passed, eased out.
+/// It counts from the dialog's own open time, not from element state, so a frame that drops that state can't restart
+/// the fade and leave the dialog faint.
+pub(super) fn dialog_reveal(opened: std::time::Instant, now: std::time::Instant) -> f32 {
+    let t = now.saturating_duration_since(opened).as_secs_f32() / motion::UI_LONG.as_secs_f32();
+    if t >= 1. { 1. } else { motion::ease_out(t.max(0.)) }
+}
+
+/// The overlay and the panel every dialog of this kind uses; `width` is 520 for New project, 600 for Import. Centred
+/// in the window. `reveal` (`dialog_reveal`) fades the overlay in and lifts the panel the last 8 px.
 pub(super) fn dialog_shell(
     id: &'static str,
     width: f32,
     palette: Palette,
+    reveal: f32,
+    window: &mut Window,
     on_away: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     panel: Stateful<Div>,
 ) -> AnyElement {
+    if reveal < 1. {
+        window.request_animation_frame();
+    }
     let panel = panel
         .debug_selector(move || id.into())
         .occlude()
@@ -71,7 +85,7 @@ pub(super) fn dialog_shell(
         .text_size(px(13.5))
         .text_color(palette.foreground)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-    deferred(motion::fade_in(
+    deferred(
         div()
             .id(SharedString::from(format!("{id}-overlay")))
             .absolute()
@@ -80,14 +94,13 @@ pub(super) fn dialog_shell(
             .size_full()
             .occlude()
             .bg(palette.scrim)
+            .opacity(reveal)
             .flex()
-            .items_start()
+            .items_center()
             .justify_center()
-            .pt(relative(0.12))
             .on_mouse_down(MouseButton::Left, on_away)
-            .child(motion::arrive(panel, SharedString::from(format!("{id}-arrive")), 8.)),
-        SharedString::from(format!("{id}-fade")),
-    ))
+            .child(panel.top(px(8. * (1. - reveal)))),
+    )
     .with_priority(2)
     .into_any_element()
 }
@@ -275,8 +288,14 @@ fn quiet_text(text: impl Into<SharedString>, palette: Palette) -> Div {
 }
 
 impl Workspace {
-    pub(super) fn render_new_project(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_new_project(
+        &self,
+        palette: Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let dialog = self.new_project.as_ref()?;
+        let reveal = dialog_reveal(dialog.opened, cx.background_executor().now());
         let creating = self.project_store.ops.creating.as_ref();
         let made = creating.and_then(|creating| creating.project.as_ref());
         let busy = creating.is_some_and(|creating| creating.busy());
@@ -313,6 +332,8 @@ impl Workspace {
             "new-project",
             520.,
             palette,
+            reveal,
+            window,
             cx.listener(|this, _, window, cx| this.close_new_project(window, cx)),
             panel,
         ))

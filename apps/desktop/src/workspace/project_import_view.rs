@@ -286,8 +286,14 @@ impl Workspace {
         )
     }
 
-    pub(super) fn render_import_sheet(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_import_sheet(
+        &self,
+        palette: Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let sheet = self.import_sheet.as_ref()?;
+        let reveal = super::new_project_view::dialog_reveal(sheet.opened, cx.background_executor().now());
         let org = self.org_shown();
         let title: SharedString = match sheet.phase {
             Phase::Finished if sheet.failed() == 0 => format!("Imported into {org}").into(),
@@ -332,6 +338,8 @@ impl Workspace {
             "import-sheet",
             600.,
             palette,
+            reveal,
+            window,
             cx.listener(|this, _, window, cx| this.close_import_sheet(window, cx)),
             panel,
         ))
