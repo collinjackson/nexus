@@ -4,8 +4,12 @@
 //! folder is then linked the same way. A row that failed is tried again alone, with its keys; one refused for its name
 //! is tried with the new name and a fresh key. Nothing local is deleted.
 //!
-//! The sheet is offered once per organization and account, in Gateway mode, while something here can join: a card
-//! under "On this computer". Not now remembers that; the head's ⋯ menu opens it any time.
+//! The sheet is offered once per organization and account while something here can join: a card under "On this
+//! computer". Not now remembers that; the head's ⋯ menu opens it any time.
+//!
+//! Local mode shows the same offer and sheet with Import off. Which project holds a repository needs the Gateway's
+//! project list, so a repository the organization linked reads as a new project and links are not known. Its offer's
+//! dismissal is kept apart from Gateway mode's, so the offer that can import shows once projects are on. Nothing runs.
 
 use std::collections::{HashMap, HashSet};
 
@@ -111,8 +115,12 @@ impl Workspace {
     }
 
     fn import_plan_with(&self, linked: &[LinkedRepo], paths: bool) -> Plan {
-        let Some(listed) = self.gateway_projects() else {
-            return Plan::default();
+        // Local mode has no Gateway list: no project holds a repository, and no folder is in a group.
+        let gateway = self.projects_mode.mode().gateway();
+        let listed: &[crate::project_store::ProjectSummary] = match self.gateway_projects() {
+            Some(listed) => &listed.projects,
+            None if gateway => return Plan::default(),
+            None => &[],
         };
         let folders: Vec<(&crate::code::CodeProject, Option<String>)> = self
             .projects
@@ -132,7 +140,7 @@ impl Workspace {
         plan(
             &folders,
             &self.groups.groups.projects,
-            &listed.projects,
+            listed,
             linked,
             &placed,
             &hidden,
@@ -140,13 +148,23 @@ impl Workspace {
         )
     }
 
-    /// Whether the one-time offer shows: Gateway mode, online, not dismissed for this account, and something here can
-    /// join (read with the organization's linked repositories, once per account).
+    /// Where the offer's dismissal is kept: the account's scope, and apart from it in Local mode.
+    pub(super) fn import_offer_scope(&self) -> Option<String> {
+        let scope = self.projects_mode.scope()?;
+        Some(if self.projects_mode.mode().gateway() {
+            scope.to_string()
+        } else {
+            format!("{scope}{LOCAL_OFFER}")
+        })
+    }
+
+    /// Whether the one-time offer shows: online, not dismissed for this account and mode, and something here can join
+    /// (read with the organization's linked repositories, once per account).
     pub(super) fn import_offer_shown(&self) -> bool {
-        let Some(scope) = self.projects_mode.scope() else {
+        let Some(scope) = self.import_offer_scope() else {
             return false;
         };
-        if self.projects_offline() || self.import_sheet.is_some() || self.groups.groups.import_dismissed(scope) {
+        if self.projects_offline() || self.import_sheet.is_some() || self.groups.groups.import_dismissed(&scope) {
             return false;
         }
         let Some(Some(linked)) = self.project_store.linked_for_offer() else {
@@ -160,7 +178,10 @@ impl Workspace {
         let Some(scope) = self.projects_mode.scope().map(str::to_string) else {
             return;
         };
-        if self.groups.groups.import_dismissed(&scope) || self.project_store.linked_for_offer().is_some() {
+        let dismissed = self
+            .import_offer_scope()
+            .is_some_and(|offer| self.groups.groups.import_dismissed(&offer));
+        if dismissed || self.project_store.linked_for_offer().is_some() {
             return;
         }
         let unplaced = self.projects.iter().any(|project| {
@@ -193,7 +214,7 @@ impl Workspace {
 
     /// Not now: the offer goes for this organization and account. The ⋯ by "On this computer" still opens the sheet.
     pub(super) fn dismiss_import_offer(&mut self, cx: &mut Context<Self>) {
-        let Some(scope) = self.projects_mode.scope().map(str::to_string) else {
+        let Some(scope) = self.import_offer_scope() else {
             return;
         };
         self.groups.groups.dismiss_import(&scope);
@@ -214,9 +235,6 @@ impl Workspace {
     /// Open the sheet. It reads the organization's linked repositories first.
     pub(super) fn open_import_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay.close_local_head_menu();
-        if !self.projects_mode.mode().gateway() {
-            return;
-        }
         let Some(scope) = self.projects_mode.scope().map(str::to_string) else {
             return;
         };
@@ -370,9 +388,9 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Import: each checked row, one at a time. Offline nothing is sent.
+    /// Import: each checked row, one at a time. Offline, or in Local mode, nothing is sent.
     pub(super) fn run_import(&mut self, cx: &mut Context<Self>) {
-        if self.projects_offline() {
+        if !self.projects_mode.mode().gateway() || self.projects_offline() {
             return;
         }
         let Some(sheet) = self.import_sheet.as_mut() else {
@@ -573,6 +591,9 @@ impl Workspace {
         false
     }
 }
+
+/// What sets Local mode's offer dismissal apart from Gateway mode's, after the account's scope.
+pub(super) const LOCAL_OFFER: &str = "|local";
 
 /// How long the line saying where Import went stays after Not now.
 pub(super) const IMPORT_HINT: std::time::Duration = std::time::Duration::from_secs(6);

@@ -1,7 +1,8 @@
-//! New project in Gateway mode: one dialog with a name, Acme or Only me, the organization's linked repositories, and
-//! people and teams. It opens from the "+" by Projects and from the palette. Saving is the project store's
-//! (`project_writes.rs`); the dialog shows its steps and what is missing. Local mode keeps its own "New project", a
-//! name field in the list (`sidebar_groups.rs`).
+//! New project: one dialog with a name, Acme or Only me, the organization's linked repositories, and people and teams.
+//! It opens from the "+" by Projects and from the palette, in both modes. Saving is the project store's
+//! (`project_writes.rs`); the dialog shows its steps and what is missing. In Local mode the dialog reads the same lists
+//! but Create is off, with the unavailable line: "Make it on this computer" saves a plain project from the name only
+//! (`project_groups.rs`) and opens a chat in it. Local mode never sends a project write.
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
@@ -59,13 +60,10 @@ impl NewProject {
 }
 
 impl Workspace {
-    /// The "+" menu's and the palette's New project: the dialog in Gateway mode, today's name field in Local mode.
+    /// The "+" menu's and the palette's New project: the dialog, in both modes. Its lists are reads only; in Local mode
+    /// nothing reads `/v1/projects`.
     pub(super) fn open_new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay.close_add_group_menu();
-        if !self.projects_mode.mode().gateway() {
-            self.begin_new_project(false, window, cx);
-            return;
-        }
         let restore = window.focused(cx);
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name it, like Checkout"));
         let search = cx.new(|cx| InputState::new(window, cx));
@@ -84,6 +82,10 @@ impl Workspace {
                             this.project_store.ops.creating = None;
                         }
                         cx.notify();
+                    }
+                    // Local mode: Enter takes the one action that is on, as today's name field did.
+                    InputEvent::PressEnter { .. } if !this.projects_mode.mode().gateway() => {
+                        this.make_project_here(window, cx)
                     }
                     InputEvent::PressEnter { .. } => this.submit_new_project(window, cx),
                     _ => {}
@@ -324,9 +326,20 @@ impl Workspace {
         matches!(&self.cloud_ui.repos, Some(Err(error)) if error.as_ref() == crate::cloud::GITHUB_NOT_CONNECTED)
     }
 
+    /// Local mode: Create is off with the unavailable line (`projects_mode.rs`). None in Gateway mode.
+    pub(super) fn new_project_local_reason(&self) -> Option<SharedString> {
+        if self.projects_mode.mode().gateway() {
+            return None;
+        }
+        Some(crate::projects_mode::unavailable_line(&self.org_shown()).into())
+    }
+
     /// Why Create is off, if it is.
     pub(super) fn new_project_blocked(&self, cx: &App) -> Option<&'static str> {
         let dialog = self.new_project.as_ref()?;
+        if !self.projects_mode.mode().gateway() {
+            return Some("");
+        }
         if self.projects_offline() {
             return Some("You're offline. Create waits until Nexus reconnects.");
         }
@@ -358,6 +371,35 @@ impl Workspace {
             members: dialog.members.clone(),
         };
         self.start_create(draft, cx);
+    }
+
+    /// Whether "Make it on this computer" is on: Local mode, and the name has text.
+    pub(super) fn can_make_project_here(&self, cx: &App) -> bool {
+        !self.projects_mode.mode().gateway()
+            && self
+                .new_project
+                .as_ref()
+                .is_some_and(|dialog| !dialog.name.read(cx).value().trim().is_empty())
+    }
+
+    /// "Make it on this computer": a plain project by the dialog's name, and a chat in it, as the name field made them.
+    /// Repositories, the owner and people do not apply to a plain project; nothing is sent.
+    pub(super) fn make_project_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_make_project_here(cx) || self.account_gateway().is_none() {
+            return;
+        }
+        let Some(dialog) = self.new_project.take() else {
+            return;
+        };
+        let name = dialog.name.read(cx).value().trim().to_string();
+        if let Some(restore) = dialog.restore {
+            restore.focus(window, cx);
+        }
+        if let Some(id) = self.groups.groups.add(&name, crate::code::now_ms()) {
+            self.save_groups();
+            self.new_chat_in(id, window, cx);
+        }
+        cx.notify();
     }
 
     /// The save is over (`project_writes.rs`). With nothing missing, the dialog closes and the new group opens; with a

@@ -132,6 +132,10 @@ impl Workspace {
         project: Option<&str>,
         create: Option<Value>,
     ) -> Option<crate::backend::DetailedRequest> {
+        // Local mode never sends a project write: the Gateway has projects off.
+        if !self.projects_mode.mode().gateway() {
+            return None;
+        }
         let gateway = self.account_gateway()?;
         let (verb, path, body) = match (step, project) {
             (Step::Create, _) => (Verb::Post, "/v1/projects".to_string(), create),
@@ -143,7 +147,10 @@ impl Workspace {
 
     /// Save `draft` as a new Gateway project. Offline, or with a save already running, nothing is sent.
     pub(super) fn start_create(&mut self, draft: Draft, cx: &mut Context<Self>) {
-        if self.projects_offline() || self.project_store.ops.creating.as_ref().is_some_and(Creating::busy) {
+        if !self.projects_mode.mode().gateway()
+            || self.projects_offline()
+            || self.project_store.ops.creating.as_ref().is_some_and(Creating::busy)
+        {
             return;
         }
         let Some(scope) = self.projects_mode.scope().map(str::to_string) else {

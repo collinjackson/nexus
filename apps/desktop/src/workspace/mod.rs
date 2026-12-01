@@ -45,6 +45,8 @@ mod gateway_rows;
 mod kept_chats;
 mod launch_motion;
 mod live_chat;
+#[cfg(test)]
+mod local_mode_tests;
 mod missing_dialog;
 mod new_project;
 #[cfg(test)]
@@ -2653,9 +2655,7 @@ impl Workspace {
                 // A folder added or a remote changed: its link to a Gateway project follows (`project_store.rs`), and
                 // the import offer looks again at what could join (`project_import_run.rs`).
                 this.sync_project_links();
-                if this.projects_mode.mode().gateway() {
-                    this.read_linked_for_offer(cx);
-                }
+                this.read_linked_for_offer(cx);
                 this.code_error = local_error.map(Into::into);
                 // A project can be selected after this read started. Let the queued read validate that selection.
                 if !this.code_refresh_again {

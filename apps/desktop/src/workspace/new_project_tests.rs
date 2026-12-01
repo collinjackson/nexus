@@ -301,29 +301,6 @@ fn an_answer_for_another_account_is_dropped(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
-fn local_mode_keeps_its_own_new_project(cx: &mut TestAppContext) {
-    let (workspace, backend, cx) = fixture(cx);
-    read(&workspace, account("create-local", "p1"), cx);
-    answer(&backend, PROBE_PATH, refused(404, "not_found"), cx);
-    workspace.update_in(cx, |workspace, window, cx| workspace.open_new_project(window, cx));
-    cx.run_until_parked();
-    workspace.read_with(cx, |workspace, _| {
-        assert_eq!(workspace.projects_mode.mode(), Mode::Local);
-        assert!(workspace.new_project.is_none(), "no dialog in Local mode");
-        assert!(workspace.groups.adding.is_some(), "today's name field");
-    });
-    assert!(!drawn(cx, "new-project"));
-    // The "+" menu reads as today, with no offline line, and no read went to the Gateway's projects.
-    workspace.update_in(cx, |workspace, _, cx| {
-        workspace.groups.adding = None;
-        workspace.open_overlay(super::overlay::Overlay::AddGroupMenu);
-        cx.notify();
-    });
-    assert!(!drawn(cx, "project-new-offline"));
-    assert!(!waits(&backend, "/v1/github/repositories"));
-}
-
 /// Every part of the dialog, drawn: a part that sets a second hover style panics only when drawn.
 #[gpui_kit::test]
 fn every_state_of_the_dialog_draws(cx: &mut TestAppContext) {

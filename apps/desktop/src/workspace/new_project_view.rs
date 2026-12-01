@@ -944,6 +944,9 @@ impl Workspace {
     }
 
     fn render_new_project_footer(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(reason) = self.new_project_local_reason() {
+            return self.render_new_project_local_footer(reason, palette, cx);
+        }
         let creating = self.project_store.ops.creating.as_ref();
         let busy = creating.is_some_and(|creating| creating.busy());
         let made = creating.is_some_and(|creating| creating.project.is_some());
@@ -1039,6 +1042,62 @@ impl Workspace {
                 );
         }
         footer.into_any_element()
+    }
+
+    /// Local mode's footer (design `pag_efI7bKnKBTc3`, L-DEFAULT): the unavailable line and what a plain project keeps,
+    /// then Cancel, "Make it on this computer", and Create greyed as other unavailable parts are.
+    fn render_new_project_local_footer(
+        &self,
+        reason: SharedString,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let here = self.can_make_project_here(cx);
+        let note: SharedString = format!(
+            "{reason} On this computer a project keeps only its name: repositories and people wait for cloud projects."
+        )
+        .into();
+        v_flex()
+            .px(px(24.))
+            .py(px(16.))
+            .gap(px(12.))
+            .border_t_1()
+            .border_color(palette.border)
+            .child(
+                h_flex()
+                    .id("new-project-note")
+                    .debug_selector(|| "new-project-note".into())
+                    .gap(px(8.))
+                    .items_start()
+                    .text_size(px(12.))
+                    .line_height(px(17.))
+                    .text_color(palette.faint)
+                    .child(div().pt(px(2.5)).child(glyph(Lucide::Info, palette.icon).size(px(12.))))
+                    .child(div().flex_1().min_w(px(0.)).child(note)),
+            )
+            .child(
+                h_flex()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(
+                        project_button("new-project-cancel", "Cancel", false, true, palette)
+                            .on_click(cx.listener(|this, _, window, cx| this.close_new_project(window, cx))),
+                    )
+                    .child(
+                        project_button("new-project-here", "Make it on this computer", false, here, palette).when(
+                            here,
+                            |button| {
+                                button.on_click(cx.listener(|this, _, window, cx| this.make_project_here(window, cx)))
+                            },
+                        ),
+                    )
+                    .child(
+                        project_button("new-project-create", "Create project", true, true, palette)
+                            .opacity(super::projects_mode::UNAVAILABLE)
+                            .cursor_default(),
+                    ),
+            )
+            .into_any_element()
     }
 }
 

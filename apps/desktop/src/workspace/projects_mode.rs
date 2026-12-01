@@ -17,7 +17,7 @@ use crate::projects_mode::{
 };
 
 /// The opacity of a part that is drawn but unavailable, as other unavailable controls in the app.
-const UNAVAILABLE: f32 = 0.4;
+pub(super) const UNAVAILABLE: f32 = 0.4;
 /// The setup line key of the unavailable note: nobody in the app can fix it, so nothing waits on it.
 const NOTE_KEY: &str = "projects:off";
 const CLOUD_DEFAULT: &str = "Cloud by default for this project";
@@ -147,6 +147,10 @@ impl Workspace {
         if let Some(mode) = answer.as_ref().and_then(from_probe) {
             if let Err(error) = save(scope, mode) {
                 eprintln!("nexus-desktop-gpui: projects mode: {error}");
+            }
+            // The other mode's dialog and sheet do other things: they close with the switch.
+            if self.projects_mode.mode != mode {
+                self.drop_project_writes_ui();
             }
             self.projects_mode.mode = mode;
         }

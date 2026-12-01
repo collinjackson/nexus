@@ -1,7 +1,8 @@
 //! How Import local projects looks (design `pag_efI7bKnKBTc3`, M5): the "On this computer" head with its ⋯ menu, the
 //! one-time offer card under it, the line after Not now, and the sheet (600 wide, New project's shell): a row per local
 //! project with what will happen, then each row's progress, the summary, a failed row with why and Retry. Also a made
-//! project's line under its group when a step did not save (`project_writes.rs`).
+//! project's line under its group when a step did not save (`project_writes.rs`). Local mode (the "Local mode" page of
+//! the same design) puts the ⋯ on the Projects head and the offer at the list's foot, and greys Import with the reason.
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::input::Input;
@@ -65,26 +66,66 @@ impl Workspace {
                     })),
             )
             .when(open, |head| head.child(self.render_local_head_menu(palette, cx)));
-        let hint = self
-            .import_hint_until
-            .is_some_and(|until| std::time::Instant::now() < until)
-            .then(|| {
-                line(
-                    "import-hint",
-                    Lucide::Info,
-                    palette.icon,
-                    "Import them later from this ⋯ menu.",
-                    palette,
-                )
-                .debug_selector(|| "import-hint".into())
-                .px(px(8.))
-                .pt(px(2.))
-            });
         v_flex()
             .child(head)
-            .children(hint)
+            .children(self.render_import_hint("Import them later from this ⋯ menu.", palette))
             .children(self.import_offer_shown().then(|| self.render_import_offer(palette, cx)))
             .into_any_element()
+    }
+
+    /// The line after Not now, for six seconds: where Import went.
+    fn render_import_hint(&self, text: &'static str, palette: Palette) -> Option<Stateful<Div>> {
+        self.import_hint_until
+            .is_some_and(|until| std::time::Instant::now() < until)
+            .then(|| {
+                line("import-hint", Lucide::Info, palette.icon, text, palette)
+                    .debug_selector(|| "import-hint".into())
+                    .px(px(8.))
+                    .pt(px(2.))
+            })
+    }
+
+    /// Local mode (design `pag_efI7bKnKBTc3`, L-MENU): the Projects head's ⋯, left of its +, shown on hover. Its menu is
+    /// Gateway mode's. None in Gateway mode, which has the "On this computer" head instead.
+    pub(super) fn render_local_projects_more(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.projects_mode.mode().gateway() || self.account_gateway().is_none() {
+            return None;
+        }
+        let open = self.overlay.local_head_menu();
+        Some(
+            div()
+                .relative()
+                .child(
+                    small_button("projects-more", Lucide::Ellipsis, palette)
+                        .debug_selector(|| "projects-more".into())
+                        .size(px(28.))
+                        .when(!open, |button| {
+                            button.invisible().group_hover("projects-head", |style| style.visible())
+                        })
+                        .when(open, |button| button.bg(palette.selected))
+                        .tooltip(|window, cx| Tooltip::new(tr("More")).build(window, cx))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.toggle_overlay(Overlay::LocalHeadMenu);
+                            cx.notify();
+                        })),
+                )
+                .when(open, |anchor| anchor.child(self.render_local_head_menu(palette, cx)))
+                .into_any_element(),
+        )
+    }
+
+    /// Local mode (L-OFFER): the offer and the line after Not now, at the foot of Projects, so no row moves.
+    pub(super) fn render_local_offer_foot(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.projects_mode.mode().gateway() {
+            return None;
+        }
+        let hint = self.render_import_hint("Import them later from the ⋯ by Projects.", palette);
+        let offer = self.import_offer_shown().then(|| self.render_import_offer(palette, cx));
+        if hint.is_none() && offer.is_none() {
+            return None;
+        }
+        Some(v_flex().pt(px(4.)).children(hint).children(offer).into_any_element())
     }
 
     fn render_local_head_menu(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -572,10 +613,18 @@ impl Workspace {
         let Some(sheet) = &self.import_sheet else {
             return div().into_any_element();
         };
-        let mut detail = String::from("Your folders are in their projects already.");
+        // Local mode can't tell which folders are in projects: it says only why each stays.
+        let mut detail = if self.projects_mode.mode().gateway() {
+            String::from("Your folders are in their projects already.")
+        } else {
+            String::new()
+        };
         for row in &sheet.plan.rows {
             if let Outcome::Stay(why) = &row.outcome {
-                detail.push_str(&format!(" {} stays here: {why}.", row.name));
+                if !detail.is_empty() {
+                    detail.push(' ');
+                }
+                detail.push_str(&format!("{} stays here: {why}.", row.name));
             }
         }
         v_flex()
@@ -608,23 +657,33 @@ impl Workspace {
         let offline = self.projects_offline();
         let ready = matches!(sheet.linked, Load::Ready(_));
         let done = sheet.runs.values().filter(|run| run.state == StepState::Done).count();
-        let note: Option<(Lucide, String)> = match sheet.phase {
-            Phase::Running => Some((
-                Lucide::LoaderCircle,
-                format!("Importing {} of {}", (done + 1).min(sheet.runs.len()), sheet.runs.len()),
-            )),
-            _ if offline => Some((
-                Lucide::CloudOff,
-                "You're offline. Import waits until Nexus reconnects.".into(),
-            )),
-            Phase::Finished if sheet.failed() > 0 => {
-                Some((Lucide::Info, format!("{done} of {} imported.", sheet.runs.len())))
-            }
-            Phase::Review if ready && sheet.plan.movable() > 0 => Some((
+        // Local mode: Import is off, with the unavailable line (`projects_mode.rs`).
+        let local =
+            (!self.projects_mode.mode().gateway()).then(|| crate::projects_mode::unavailable_line(&self.org_shown()));
+        let note: Option<(Lucide, String)> = match (sheet.phase, &local) {
+            (Phase::Review, Some(reason)) if ready && sheet.plan.movable() > 0 => Some((
                 Lucide::Info,
-                "Nothing here is deleted. Each folder becomes this computer's copy of its project.".into(),
+                format!("{reason} Links to {}'s projects show once they are.", self.org_shown()),
             )),
-            _ => None,
+            (_, Some(reason)) => Some((Lucide::Info, reason.clone())),
+            (phase, None) => match phase {
+                Phase::Running => Some((
+                    Lucide::LoaderCircle,
+                    format!("Importing {} of {}", (done + 1).min(sheet.runs.len()), sheet.runs.len()),
+                )),
+                _ if offline => Some((
+                    Lucide::CloudOff,
+                    "You're offline. Import waits until Nexus reconnects.".into(),
+                )),
+                Phase::Finished if sheet.failed() > 0 => {
+                    Some((Lucide::Info, format!("{done} of {} imported.", sheet.runs.len())))
+                }
+                Phase::Review if ready && sheet.plan.movable() > 0 => Some((
+                    Lucide::Info,
+                    "Nothing here is deleted. Each folder becomes this computer's copy of its project.".into(),
+                )),
+                _ => None,
+            },
         };
         let mut footer = h_flex()
             .px(px(24.))
@@ -700,9 +759,16 @@ impl Workspace {
                             },
                         ),
                     )
-                    .child(import_button(label, enabled, palette).when(enabled, |button| {
-                        button.on_click(cx.listener(|this, _, _, cx| this.run_import(cx)))
-                    }))
+                    .child(if local.is_some() {
+                        // Greyed as other unavailable parts are; it does nothing.
+                        import_button(label, true, palette)
+                            .opacity(super::projects_mode::UNAVAILABLE)
+                            .cursor_default()
+                    } else {
+                        import_button(label, enabled, palette).when(enabled, |button| {
+                            button.on_click(cx.listener(|this, _, _, cx| this.run_import(cx)))
+                        })
+                    })
             }
         };
         footer.into_any_element()

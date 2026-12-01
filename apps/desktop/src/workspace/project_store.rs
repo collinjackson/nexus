@@ -196,8 +196,8 @@ impl Workspace {
         }
         if !self.projects_mode.mode().gateway() {
             self.project_store.next = None;
-            // Projects turned off: New project and Import are Gateway mode's.
-            self.drop_project_writes_ui();
+            // Local mode draws the same offer, greyed where it needs projects (`project_import_run.rs`).
+            self.read_linked_for_offer(cx);
             return;
         }
         self.sync_project_links();

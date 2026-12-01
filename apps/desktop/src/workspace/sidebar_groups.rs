@@ -141,8 +141,8 @@ impl Workspace {
         self.groups.pending = Some(Home::Plain(id));
     }
 
-    /// Opens the name field for a new plain project: in the sidebar, or in the new session's project menu (`in_menu`),
-    /// where Enter also starts a chat in it.
+    /// Opens the name field for a new plain project: in the new session's project menu (`in_menu`), where Enter also
+    /// starts a chat in it. The sidebar's New project is the dialog (`new_project.rs`).
     pub(super) fn begin_new_project(&mut self, in_menu: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.account_gateway().is_none() {
             return;
@@ -247,20 +247,8 @@ impl Workspace {
                                     cx.notify();
                                 }))
                                 .children(self.account_gateway().is_some().then(|| {
-                                    // Gateway mode: the New project dialog, off while offline. Local mode: as before.
-                                    if !self.projects_mode.mode().gateway() {
-                                        return item(
-                                            "project-new",
-                                            Lucide::FolderPlus,
-                                            tr("New project"),
-                                            tr("A name for work with no code"),
-                                        )
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            cx.stop_propagation();
-                                            this.begin_new_project(false, window, cx);
-                                        }))
-                                        .into_any_element();
-                                    }
+                                    // The New project dialog, in both modes; off while Gateway mode is offline. Local
+                                    // mode is never offline here: its dialog still makes a project on this computer.
                                     let detail = format!("Repos and people, in {}", self.org_shown());
                                     let row = item("project-new", Lucide::FolderPlus, tr("New project"), detail.into());
                                     if self.projects_offline() {

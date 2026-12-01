@@ -27,6 +27,8 @@ pub(super) struct BackendFixture {
     pub streams: Mutex<Vec<futures::channel::mpsc::UnboundedSender<crate::gateway::team_sessions::News>>>,
     /// Saved reads (`Backend::saved`), by marker then path: another account's are never answered.
     pub saved: Mutex<std::collections::HashMap<(String, String), (Value, i64)>>,
+    /// Every request sent, answered or not, in order: what a test asserts was never sent.
+    pub sent: Mutex<Vec<(Verb, String)>>,
 }
 impl BackendFixture {
     pub fn new() -> Arc<Self> {
@@ -35,7 +37,13 @@ impl BackendFixture {
             pending: Mutex::default(),
             streams: Mutex::default(),
             saved: Mutex::default(),
+            sent: Mutex::default(),
         })
+    }
+    /// Every request sent so far, as (verb, path), answered or not.
+    #[allow(dead_code)]
+    pub fn sent(&self) -> Vec<(Verb, String)> {
+        self.sent.lock().unwrap().clone()
     }
     /// Save `value` as the current account's answer to `path`, read at `at` (ms since 1970).
     #[allow(dead_code)]
@@ -91,6 +99,7 @@ impl BackendFixture {
     fn pend(&self, verb: Verb, path: String, body: Option<Value>, key: Option<String>) -> DetailedRequest {
         let (answer, result) = oneshot::channel();
         let consumed = Arc::new(AtomicBool::new(false));
+        self.sent.lock().unwrap().push((verb, path.clone()));
         self.pending.lock().unwrap().push(Pending {
             verb,
             path,
