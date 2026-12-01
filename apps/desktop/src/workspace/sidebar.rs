@@ -1138,7 +1138,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn toggle_project_menu(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn toggle_project_menu(&mut self, id: &str, cx: &mut Context<Self>) {
         self.project_store.clear_errors();
         if self.overlay.project_menu().map(String::as_str) == Some(id) {
             self.overlay.close_project_menu();
