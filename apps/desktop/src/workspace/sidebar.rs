@@ -27,6 +27,10 @@ use crate::palette::Palette;
 #[path = "session_name_tests.rs"]
 mod session_name_tests;
 
+#[cfg(test)]
+#[path = "project_row_count_tests.rs"]
+mod project_row_count_tests;
+
 /// Rows: 32px high, 13.5px text (`.nav-link`, `.wb-thread`).
 pub(super) const ROW: f32 = 32.;
 pub(super) const ROW_TEXT: f32 = 13.5;
@@ -934,14 +938,19 @@ impl Workspace {
                     row.child(status_mark(&format!("project-{}", project.id), state, palette))
                 })
                 .when(project.pinned, |row| row.child(glyph(Lucide::Pin, palette.faint)))
-                .child(
-                    div()
-                        .min_w(px(16.))
-                        .flex_none()
-                        .flex()
-                        .justify_end()
-                        .when(total > 0, |count| count.child(hint(total.to_string(), palette))),
-                )
+                // A project with no sessions has no count, and no empty space for one next to the actions.
+                .when(total > 0, |row| {
+                    let selector = format!("project-count-{}", project.id);
+                    row.child(
+                        div()
+                            .debug_selector(move || selector.clone())
+                            .min_w(px(16.))
+                            .flex_none()
+                            .flex()
+                            .justify_end()
+                            .child(hint(total.to_string(), palette)),
+                    )
+                })
                 .child({
                     let frame = div().flex_none().overflow_hidden().child(actions);
                     let reveal = if menu_open {
