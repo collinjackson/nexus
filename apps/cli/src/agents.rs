@@ -1392,8 +1392,9 @@ struct SessionLogRun<'a> {
     env: &'a HashMap<String, String>,
 }
 
-/// The run's admitted session-log configuration. Checks the sync switch, cache policy and device key.
-/// When sync is on but unavailable, returns none and says why.
+/// The run's admitted session-log configuration. Checks the sync switch, cache policy and device key, and registers
+/// this computer when it has no key and Gateway trusts the person's devices. When sync is on but unavailable, returns
+/// none and says why.
 fn session_log_start(
     agent: Agent,
     ctx: &Context,
@@ -1411,10 +1412,12 @@ fn session_log_start(
         }
     };
     if session_log::workbench_agent(agent).is_none() {
-        say(&format!(
-            "Session sync: not available for {} yet.",
-            agent.entry().identity.name
-        ));
+        if session_log::asked(ctx) {
+            say(&format!(
+                "Session sync: not available for {} yet.",
+                agent.entry().identity.name
+            ));
+        }
         return None;
     }
     if !session_log::allow_local_cache() {
@@ -1423,10 +1426,8 @@ fn session_log_start(
     }
     let device = match crate::device_key::stored(ctx, &config.url) {
         Ok(Some(device)) => device,
-        Ok(None) => {
-            say("Session sync: this computer is not paired yet. Run `nexus devices pair` to sync your sessions.");
-            return None;
-        }
+        // No key yet: under Gateway's trust this computer registers now, as a sign-in does.
+        Ok(None) => crate::this_computer::for_run(ctx, &config.url, run.api_key, &say)?,
         Err(error) => {
             say(&format!("Session sync: {}", describe(&error)));
             return None;
