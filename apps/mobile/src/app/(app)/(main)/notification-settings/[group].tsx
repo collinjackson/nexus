@@ -1,6 +1,6 @@
 import { NOTIFICATION_GROUPS, type NotificationGroup } from "@nexus/kit";
 import { Stack, useLocalSearchParams } from "expo-router";
-import { GROUPS } from "@/inbox";
+import { GROUPS, PUSH_WHERE, shownGroup } from "@/inbox";
 import { Blank, Footnote, Loading, Page, Row, Section } from "@/list";
 import { Switch } from "@/switch";
 import { useMonthReportSetting } from "@/use-month-report-setting";
@@ -18,7 +18,7 @@ export default function NotificationGroupSettings() {
   const { settings, saving, error, set, of } = useNotificationSettings();
   const report = useMonthReportSetting(group === "usage_and_billing");
 
-  if (!group) return <Blank title="No such notifications" body="That link names no group of notifications." tone="danger" />;
+  if (!group || !shownGroup(group)) return <Blank title="No such notifications" body="That link names no group of notifications." tone="danger" />;
   const title = GROUPS[group].label;
   if (!settings) return error ? <Blank title="Couldn't load your notifications" body={error} tone="danger" /> : <Loading alone />;
 
@@ -50,6 +50,7 @@ export default function NotificationGroupSettings() {
           GROUPS[group].detail ? `${GROUPS[group].detail}.` : undefined,
           required ? "Some of these are required: they still reach you with a switch off." : undefined,
           push && !push.available ? "This Gateway can't send push yet. Your choice is kept for when it can." : undefined,
+          push?.available ? PUSH_WHERE : undefined,
         ]
           .filter(Boolean)
           .join(" ")}
