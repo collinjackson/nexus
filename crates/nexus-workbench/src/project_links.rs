@@ -60,13 +60,42 @@ pub(crate) fn read(db: &Connection, gateway: &str) -> crate::Result<Vec<ProjectL
     rows.collect::<Result<Vec<_>, _>>().map_err(sql)
 }
 
-/// Replace `gateway`'s automatic links with `links`, in one transaction. Manual links stay, and an automatic link
-/// that names the same pair as a manual one is dropped. A link that was there keeps when it was made.
+/// Replace `gateway`'s automatic links with the automatic ones in `links`, in one transaction. Manual links stay. A
+/// manual link in `links` is saved: it moves its folder's earlier manual link, if any. An automatic link that names the
+/// same pair as a manual one is dropped. A link that was there keeps when it was made.
 pub(crate) fn replace_automatic(db: &Connection, gateway: &str, links: &[ProjectLink]) -> crate::Result<()> {
     let tx = db.unchecked_transaction().map_err(sql)?;
     let kept = read(&tx, gateway)?;
     tx.execute("delete from project_links where gateway = ?1 and manual = 0", [gateway])
         .map_err(sql)?;
+    for link in links.iter().filter(|link| link.manual) {
+        let same = kept.iter().find(|old| {
+            old.manual
+                && old.gateway_project_id == link.gateway_project_id
+                && old.local_project_id == link.local_project_id
+        });
+        if same.is_some() {
+            continue;
+        }
+        tx.execute(
+            "delete from project_links where gateway = ?1 and local_project_id = ?2 and manual = 1",
+            params![gateway, link.local_project_id],
+        )
+        .map_err(sql)?;
+        tx.execute(
+            "insert or replace into project_links
+               (gateway, gateway_project_id, repo_key, local_project_id, manual, linked_at)
+             values (?1, ?2, ?3, ?4, 1, ?5)",
+            params![
+                gateway,
+                link.gateway_project_id,
+                link.repo_key,
+                link.local_project_id,
+                link.linked_at
+            ],
+        )
+        .map_err(sql)?;
+    }
     for link in links.iter().filter(|link| !link.manual) {
         let linked_at = kept
             .iter()
@@ -135,5 +164,26 @@ mod tests {
         assert!(links[0].manual && links[0].linked_at == 5);
         replace_automatic(&db, "g1", &[]).unwrap();
         assert_eq!(read(&db, "g1").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_manual_link_given_is_saved_and_moves_its_folder_s_earlier_one() {
+        let db = db();
+        let manual = |project: &str, at: i64| ProjectLink {
+            manual: true,
+            ..link(project, "l1", at)
+        };
+        replace_automatic(&db, "g1", &[manual("p1", 5), link("p2", "l2", 10)]).unwrap();
+        let links = read(&db, "g1").unwrap();
+        assert_eq!(links, vec![manual("p1", 5), link("p2", "l2", 10)]);
+        // The same pick again keeps when it was made; the next refresh without it keeps it too.
+        replace_automatic(&db, "g1", &[manual("p1", 99)]).unwrap();
+        assert_eq!(read(&db, "g1").unwrap(), vec![manual("p1", 5)]);
+        // Another pick for the folder moves it.
+        replace_automatic(&db, "g1", &[manual("p3", 20)]).unwrap();
+        assert_eq!(read(&db, "g1").unwrap(), vec![manual("p3", 20)]);
+        // An automatic link for the folder's picked pair is dropped in its favour.
+        replace_automatic(&db, "g1", &[link("p3", "l1", 30)]).unwrap();
+        assert_eq!(read(&db, "g1").unwrap(), vec![manual("p3", 20)]);
     }
 }

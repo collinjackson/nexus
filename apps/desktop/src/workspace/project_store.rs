@@ -54,6 +54,11 @@ pub(super) struct ProjectStore {
     next: Option<Task<()>>,
     /// Each linked local project's folder, read once.
     folders: HashMap<String, Option<SharedString>>,
+    /// New project and Import's writes (`project_writes.rs`).
+    pub(super) ops: super::project_writes::Writes,
+    /// The organization's linked repositories, read once per account for the import offer: None not asked, Some(None)
+    /// reading.
+    linked: Option<Option<Vec<crate::project_create::LinkedRepo>>>,
 }
 
 impl ProjectStore {
@@ -110,6 +115,29 @@ impl ProjectStore {
     pub(super) fn folder(&self, local: &str) -> Option<SharedString> {
         self.folders.get(local).cloned().flatten()
     }
+
+    pub(super) fn linked_for_offer(&self) -> Option<Option<&Vec<crate::project_create::LinkedRepo>>> {
+        self.linked.as_ref().map(Option::as_ref)
+    }
+
+    pub(super) fn set_linked_for_offer(&mut self, linked: Option<Vec<crate::project_create::LinkedRepo>>) {
+        self.linked = Some(linked);
+    }
+
+    pub(super) fn forget_linked_for_offer(&mut self) {
+        self.linked = None;
+    }
+
+    /// A project the Gateway just made: it shows at once, before the list is read again.
+    pub(super) fn add_made(&mut self, project: ProjectSummary) {
+        let Some(listed) = &mut self.list else {
+            return;
+        };
+        match listed.projects.iter_mut().find(|known| known.id == project.id) {
+            Some(known) => *known = project,
+            None => listed.projects.insert(0, project),
+        }
+    }
 }
 
 impl Workspace {
@@ -135,6 +163,7 @@ impl Workspace {
     /// The saved list for the account just read, drawn before the probe answers.
     pub(super) fn projects_load_snapshot(&mut self) {
         self.project_store.forget();
+        self.drop_project_writes_ui();
         // The account's own snapshot (`project_store::save_snapshot`), else the saved read, which a write may have cleared.
         let snapshot = self
             .projects_mode
@@ -167,9 +196,12 @@ impl Workspace {
         }
         if !self.projects_mode.mode().gateway() {
             self.project_store.next = None;
+            // Projects turned off: New project and Import are Gateway mode's.
+            self.drop_project_writes_ui();
             return;
         }
         self.sync_project_links();
+        self.read_linked_for_offer(cx);
         let timer = cx
             .background_executor()
             .timer(refresh_after(self.project_store.offline));
@@ -269,7 +301,9 @@ impl Workspace {
         let (Some(scope), Some(listed)) = (self.projects_mode.scope(), self.gateway_projects()) else {
             return;
         };
-        let links = auto_links(&listed.projects, &self.projects);
+        let groups = &self.groups.groups;
+        let picks = |local: &str| groups.gateway_link(local).map(str::to_string);
+        let links = auto_links(&listed.projects, &self.projects, &picks);
         for link in &links {
             if !self.project_store.folders.contains_key(&link.local_project_id) {
                 let folder = self.code.as_ref().and_then(|code| {
@@ -297,7 +331,7 @@ impl Workspace {
                     gateway_project_id: link.gateway_project_id.clone(),
                     repo_key: link.repo_key.clone(),
                     local_project_id: link.local_project_id.clone(),
-                    manual: false,
+                    manual: link.manual,
                     linked_at: now,
                 })
                 .collect();

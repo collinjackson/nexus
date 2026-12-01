@@ -582,7 +582,7 @@ impl Workspace {
             return group
                 .children(self.account_gateway().is_some().then(|| {
                     place_row("new-project", Lucide::FolderPlus, tr("New project"), false, palette)
-                        .on_click(cx.listener(|this, _, window, cx| this.begin_new_project(false, window, cx)))
+                        .on_click(cx.listener(|this, _, window, cx| this.open_new_project(window, cx)))
                 }))
                 .child(
                     place_row("open-folder", Lucide::FolderOpen, tr("Open a folder"), false, palette)
@@ -880,7 +880,12 @@ impl Workspace {
                 .text_color(palette.secondary)
                 .cursor_pointer()
                 .hover(|style| style.bg(palette.hover).text_color(palette.foreground))
+                // A project just made or imported is the one picked, until the next click on the sidebar.
+                .when(self.made_project.as_deref() == Some(project.id.as_str()), |row| {
+                    row.bg(palette.selected).text_color(palette.foreground)
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    this.made_project = None;
                     let folded = this.folded_projects.contains(&id);
                     this.fold_project(&id, !folded, cx);
                 }))
@@ -1072,7 +1077,9 @@ impl Workspace {
             );
             // A Gateway project's write that was refused: one line under its head, outside the fold.
             let error = if gateway {
+                // A refused rename, else a made project's steps that did not save, with Retry.
                 self.render_gateway_error(project, palette, cx)
+                    .or_else(|| self.render_gap_line(project, palette, cx))
             } else {
                 None
             };
@@ -1087,7 +1094,7 @@ impl Workspace {
         let mut projects: Vec<AnyElement> = projects.collect();
         // Gateway mode: this computer's projects that match no Gateway project come after a head of their own.
         if let Some(at) = local_head {
-            projects.insert(at, self.render_local_head(palette));
+            projects.insert(at, self.render_local_head(palette, cx));
         }
         group.children(projects).children(cloud)
     }

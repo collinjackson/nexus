@@ -8,7 +8,7 @@
 //! pin and their sessions' order, so nothing jumps when the organization turns projects on; Local mode keeps its own.
 
 use crate::code::{CodeProject, CodeSession};
-use crate::project_store::{ProjectSummary, owner_of, remotes_key};
+use crate::project_store::{ProjectSummary, folder_owner, owner_of};
 
 use super::Workspace;
 use super::overlay::OverlaySlot as _;
@@ -51,8 +51,17 @@ impl Workspace {
     /// it. A hidden project's folders stay on this computer's list.
     pub(super) fn gateway_owner(&self, project: &CodeProject) -> Option<String> {
         let listed = self.gateway_projects()?;
-        let key = remotes_key(&project.remotes)?;
-        owner_of(&listed.projects, &key)
+        // A folder the person put in a project (Import) joins it; a copy on another machine goes by its repository.
+        let groups = &self.groups.groups;
+        let picks = |local: &str| {
+            project
+                .machine
+                .is_none()
+                .then(|| groups.gateway_link(local).map(str::to_string))
+                .flatten()
+        };
+        folder_owner(&listed.projects, project, &picks)
+            .map(|(owner, _)| owner)
             .filter(|owner| !self.groups.groups.gateway_hidden(&owner.id))
             .map(|owner| owner.id.clone())
     }

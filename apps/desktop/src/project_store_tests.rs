@@ -64,22 +64,28 @@ fn a_folder_links_to_the_one_project_that_lists_its_repository() {
         folder("l-notes", Some("https://github.com/me/notes")),
         folder("l-plain", None),
     ];
-    let links = auto_links(&projects, &local);
+    let links = auto_links(&projects, &local, &no_picks);
     assert_eq!(
         links,
         [
             AutoLink {
                 gateway_project_id: "web".into(),
                 repo_key: "github.com/acme/web".into(),
-                local_project_id: "l-web".into()
+                local_project_id: "l-web".into(),
+                manual: false,
             },
             AutoLink {
                 gateway_project_id: "pay".into(),
                 repo_key: "github.com/acme/payments".into(),
-                local_project_id: "l-pay".into()
+                local_project_id: "l-pay".into(),
+                manual: false,
             },
         ]
     );
+}
+
+fn no_picks(_: &str) -> Option<String> {
+    None
 }
 
 #[test]
@@ -89,14 +95,38 @@ fn a_repository_in_two_projects_links_to_neither() {
         {"id": "b", "name": "B", "repos": [{"fullName": "acme/web"}]}
     ]));
     assert!(owner_of(&projects, "github.com/acme/web").is_none());
-    assert!(auto_links(&projects, &[folder("l", Some("https://github.com/acme/web"))]).is_empty());
+    assert!(
+        auto_links(
+            &projects,
+            &[folder("l", Some("https://github.com/acme/web"))],
+            &no_picks
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn a_folder_the_person_put_in_a_project_links_there_while_it_is_listed() {
+    let projects = listed(json!([
+        {"id": "a", "name": "A", "repos": [{"fullName": "acme/web"}]},
+        {"id": "b", "name": "B", "repos": [{"fullName": "acme/web"}]}
+    ]));
+    let local = [folder("l", Some("https://github.com/acme/web"))];
+    let picked = |local: &str| (local == "l").then(|| "b".to_string());
+    let links = auto_links(&projects, &local, &picked);
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].gateway_project_id, "b");
+    assert!(links[0].manual);
+    // A pick of a project no longer listed falls back to the remote's rule: here, neither.
+    let gone = |_: &str| Some("gone".to_string());
+    assert!(auto_links(&projects, &local, &gone).is_empty());
 }
 
 #[test]
 fn a_copy_on_another_machine_is_not_a_folder_here() {
     let mut cloud = folder("cloud", Some("https://github.com/acme/web"));
     cloud.machine = Some("m1".into());
-    assert!(auto_links(&seeded(), &[cloud]).is_empty());
+    assert!(auto_links(&seeded(), &[cloud], &no_picks).is_empty());
 }
 
 #[test]

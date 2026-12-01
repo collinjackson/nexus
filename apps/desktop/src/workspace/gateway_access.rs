@@ -186,6 +186,14 @@ impl AccountGateway {
             })
     }
 
+    /// A write with the caller's own `Idempotency-Key` (`Backend::write_keyed`).
+    pub(crate) fn write_keyed(&self, verb: Verb, path: String, body: Option<Value>, key: String) -> DetailedRequest {
+        self.dispatch(|gate| gate.write_keyed(verb, path, body, key))
+            .unwrap_or_else(|| {
+                Box::pin(async { Err(nexus_client::error::Transport::Other(ACCOUNT_CHANGED.into()).into()) })
+            })
+    }
+
     pub(crate) fn projects_probe(&self) -> DetailedRequest {
         self.dispatch(|gate| gate.projects_probe()).unwrap_or_else(|| {
             Box::pin(async { Err(nexus_client::error::Transport::Other(ACCOUNT_CHANGED.into()).into()) })

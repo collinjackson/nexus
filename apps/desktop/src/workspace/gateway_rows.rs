@@ -96,19 +96,6 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The head of this computer's projects that match no Gateway project.
-    pub(super) fn render_local_head(&self, palette: Palette) -> AnyElement {
-        h_flex()
-            .debug_selector(|| "projects-on-this-computer".into())
-            .h(px(28.))
-            .mt(px(16.))
-            .pl(px(8.))
-            .text_xs()
-            .text_color(palette.faint)
-            .child(tr("On this computer"))
-            .into_any_element()
-    }
-
     /// The one line under a Gateway project whose write the Gateway refused, with Rename to try again.
     pub(super) fn render_gateway_error(
         &self,

@@ -303,6 +303,8 @@ pub(super) enum Target {
     NewIn(String),
     /// Add a folder as a project.
     AddProject,
+    /// Gateway mode's New project dialog (`new_project.rs`).
+    NewProject,
     /// Pin (true) or unpin a project, by its id.
     PinProject(String, bool),
     /// A Nexus slash command's control (`slash.rs`).
@@ -870,6 +872,21 @@ impl Workspace {
                 Target::PinProject(project.id.clone(), !project.pinned),
             ));
         }
+        // Gateway mode's New project (Local mode keeps its palette as it was). Offline it says why, and the dialog
+        // it opens keeps Create off.
+        if self.projects_mode.mode().gateway() {
+            let sub = if self.projects_offline() {
+                "You're offline. New projects wait until Nexus reconnects.".to_string()
+            } else {
+                format!("Repos and people, in {}", self.org_shown())
+            };
+            rows.push(row(
+                Lucide::FolderPlus,
+                "New project".into(),
+                Some(sub.into()),
+                Target::NewProject,
+            ));
+        }
         rows.push(row(
             Lucide::FolderPlus,
             "Add a project".into(),
@@ -1200,6 +1217,7 @@ impl Workspace {
             Target::Session(action) => self.run_session_action(action, window, cx),
             Target::NewIn(project) => self.open_new_code_in(project, window, cx),
             Target::AddProject => self.open_project_dialog(None, window, cx),
+            Target::NewProject => self.open_new_project(window, cx),
             Target::PinProject(project, pinned) => self.update_project(project, Some(pinned), None, cx),
             Target::Slash(action) => self.run_slash_action(action, window, cx),
             Target::RunCommand(id, script) => self.run_project_command(&id, &script, window, cx),

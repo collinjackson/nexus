@@ -46,10 +46,19 @@ mod kept_chats;
 mod launch_motion;
 mod live_chat;
 mod missing_dialog;
+mod new_project;
+#[cfg(test)]
+mod new_project_tests;
+mod new_project_view;
 mod permission_queue;
 mod project_dialog;
 mod project_drag;
+mod project_import_run;
+#[cfg(test)]
+mod project_import_tests;
+mod project_import_view;
 mod project_store;
+mod project_writes;
 mod projects_mode;
 mod setup_fix;
 mod share_ui;
@@ -613,6 +622,14 @@ pub struct Workspace {
     /// The sidebar's Add a project popover (Open a folder, Clone a repository), when open.
     clone_form: Option<clone_form::CloneForm>,
     project_dialog: Option<project_dialog::ProjectDialog>,
+    /// Gateway mode's New project dialog (`new_project.rs`).
+    new_project: Option<new_project::NewProject>,
+    /// Gateway mode's Import local projects sheet (`project_import_run.rs`).
+    import_sheet: Option<project_import_run::ImportSheet>,
+    /// The Gateway group just made or imported, picked in the sidebar until another is.
+    made_project: Option<String>,
+    /// Until when the line saying where Import went shows, after Not now.
+    import_hint_until: Option<std::time::Instant>,
     /// Add artifacts, or Add to a session (`artifact_picker.rs`), while open or leaving.
     artifact_picker: Option<artifact_picker::ArtifactPicker>,
     /// Which side of its chip the where line's open menu takes (`menu_side.rs`).
@@ -1268,6 +1285,10 @@ impl Workspace {
             history_hover_motion: HashMap::new(),
             clone_form: None,
             project_dialog: None,
+            new_project: None,
+            import_sheet: None,
+            made_project: None,
+            import_hint_until: None,
             artifact_picker: None,
             menu_side: Default::default(),
             backdrop: backdrop::Choice::load(),
@@ -3694,6 +3715,9 @@ impl Workspace {
         if self.project_dialog_key(keystroke, window, cx) {
             return;
         }
+        if self.new_project_key(keystroke, window, cx) || self.import_sheet_key(keystroke, window, cx) {
+            return;
+        }
         if self.artifact_picker_key(keystroke, window, cx) {
             return;
         }
@@ -4522,6 +4546,8 @@ impl Render for Workspace {
             .children(self.render_link_menu())
             .children(self.render_feedback(palette, cx))
             .children(self.render_project_dialog(palette, cx))
+            .children(self.render_new_project(palette, cx))
+            .children(self.render_import_sheet(palette, cx))
             .children(self.render_missing_dialog(palette, cx))
             .children(self.render_chat_share(cx))
             .children(self.render_library_dialog(cx))

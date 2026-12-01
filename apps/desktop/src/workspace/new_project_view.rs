@@ -1,0 +1,1071 @@
+//! How New project looks (design `pag_efI7bKnKBTc3`, M4): the Add a project shell (520 wide, a fixed top, it fades in
+//! and rises 8 px), a name, Acme or Only me, the repositories as chips with their picker, people and teams with
+//! theirs, and a footer that is always there. While it saves, the footer names the step; a made project with a step
+//! missing says what, with Retry for only that.
+
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::input::Input;
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use super::new_project::{Load, Picker};
+use super::project_dialog::view::project_button;
+use super::project_writes::StepState;
+use super::{Workspace, glyph};
+use crate::motion;
+use crate::palette::Palette;
+use crate::project_create::{Access, Candidate, LinkedRepo, MemberRole, Owner, Step, listed_in};
+use crate::workspace::glass::FloatingGround;
+
+/// A field's label: 12 px, quiet, with an optional word after it.
+pub(super) fn label(text: &'static str, after: Option<&'static str>, palette: Palette) -> Div {
+    h_flex()
+        .mt(px(16.))
+        .mb(px(6.))
+        .gap(px(8.))
+        .text_size(px(12.))
+        .text_color(palette.secondary)
+        .child(text)
+        .children(after.map(|after| div().text_color(palette.faint).child(after)))
+}
+
+/// One quiet line with its 12 px icon: why, or what.
+pub(super) fn line(
+    id: impl Into<ElementId>,
+    icon: Lucide,
+    color: Hsla,
+    text: impl Into<SharedString>,
+    palette: Palette,
+) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .items_start()
+        .gap(px(8.))
+        .pt(px(6.))
+        .text_size(px(12.))
+        .line_height(px(17.))
+        .text_color(palette.muted)
+        .child(div().pt(px(2.5)).child(glyph(icon, color).size(px(12.))))
+        .child(div().flex_1().min_w(px(0.)).child(text.into()))
+}
+
+/// The overlay and the panel every dialog of this kind uses; `width` is 520 for New project, 600 for Import.
+pub(super) fn dialog_shell(
+    id: &'static str,
+    width: f32,
+    palette: Palette,
+    on_away: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    panel: Stateful<Div>,
+) -> AnyElement {
+    let panel = panel
+        .debug_selector(move || id.into())
+        .occlude()
+        .relative()
+        .w(px(width))
+        .max_w(relative(0.94))
+        .max_h(relative(0.86))
+        .rounded(px(16.))
+        .floating_ground(16., palette.pop, false, &palette)
+        .shadow(palette.pop_shadow(palette.border))
+        .text_size(px(13.5))
+        .text_color(palette.foreground)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+    deferred(motion::fade_in(
+        div()
+            .id(SharedString::from(format!("{id}-overlay")))
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .bg(palette.scrim)
+            .flex()
+            .items_start()
+            .justify_center()
+            .pt(relative(0.12))
+            .on_mouse_down(MouseButton::Left, on_away)
+            .child(motion::arrive(panel, SharedString::from(format!("{id}-arrive")), 8.)),
+        SharedString::from(format!("{id}-fade")),
+    ))
+    .with_priority(2)
+    .into_any_element()
+}
+
+/// The dialog's title row: the title and Close.
+pub(super) fn title_row(
+    id: &'static str,
+    title: impl Into<SharedString>,
+    closable: bool,
+    palette: Palette,
+) -> Stateful<Div> {
+    let close = div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .size(px(28.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .when(closable, |close| {
+            close.cursor_pointer().hover(|style| style.bg(palette.hover))
+        })
+        .when(!closable, |close| close.opacity(0.4))
+        .child(glyph(Lucide::X, palette.icon));
+    h_flex()
+        .id(SharedString::from(format!("{id}-row")))
+        .px(px(24.))
+        .pt(px(20.))
+        .pb(px(8.))
+        .gap(px(16.))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .text_size(px(20.))
+                .font_weight(FontWeight::MEDIUM)
+                .child(title.into()),
+        )
+        .child(close)
+}
+
+/// A chip: a repository picked, or one being saved.
+fn chip(
+    id: impl Into<ElementId>,
+    icon: Lucide,
+    icon_color: Hsla,
+    text: SharedString,
+    failed: bool,
+    palette: Palette,
+) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .h(px(26.))
+        .pl(px(8.))
+        .pr(px(6.))
+        .gap(px(6.))
+        .rounded(px(8.))
+        .text_size(px(12.5))
+        .when(!failed, |chip| chip.bg(palette.hover))
+        .when(failed, |chip| chip.border_1().border_color(palette.status_failed))
+        .child(glyph(icon, icon_color).size(px(12.)))
+        .child(text)
+}
+
+/// The segmented Acme | Only me.
+fn segment(id: &'static str, icon: Lucide, text: SharedString, on: bool, palette: Palette) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .debug_selector(move || id.into())
+        .h(px(28.))
+        .px(px(12.))
+        .gap(px(6.))
+        .rounded(px(8.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(if on { palette.foreground } else { palette.muted })
+        .when(on, |segment| segment.bg(palette.selected))
+        .when(!on, |segment| {
+            segment
+                .cursor_pointer()
+                .hover(|style| style.text_color(palette.foreground))
+        })
+        .child(glyph(icon, if on { palette.foreground } else { palette.icon }).size(px(13.)))
+        .child(text)
+}
+
+/// A picker's box under its field: its search, its rows, and a quiet foot.
+fn picker_box(
+    id: &'static str,
+    search: AnyElement,
+    rows: Vec<AnyElement>,
+    foot: Option<SharedString>,
+    palette: Palette,
+) -> Stateful<Div> {
+    v_flex()
+        .id(id)
+        .debug_selector(move || id.into())
+        .mt(px(6.))
+        .p(px(4.))
+        .rounded(px(12.))
+        .border_1()
+        .border_color(palette.border)
+        .bg(palette.pop)
+        .child(
+            h_flex()
+                .h(px(34.))
+                .px(px(8.))
+                .gap(px(8.))
+                .mb(px(4.))
+                .border_b_1()
+                .border_color(palette.border)
+                .child(glyph(Lucide::Search, palette.icon).size(px(14.)))
+                .child(div().flex_1().min_w(px(0.)).child(search)),
+        )
+        .child(
+            div()
+                .id(SharedString::from(format!("{id}-rows")))
+                .max_h(px(220.))
+                .overflow_y_scroll()
+                .children(rows),
+        )
+        .children(foot.map(|foot| {
+            div()
+                .mt(px(4.))
+                .px(px(8.))
+                .pt(px(6.))
+                .pb(px(4.))
+                .border_t_1()
+                .border_color(palette.border)
+                .text_size(px(12.))
+                .text_color(palette.faint)
+                .child(foot)
+        }))
+}
+
+/// A checkbox: filled with a check when on, faint when it can't be picked.
+pub(super) fn checkbox(on: bool, enabled: bool, palette: Palette) -> Div {
+    div()
+        .flex_none()
+        .size(px(16.))
+        .rounded(px(4.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .border_1()
+        .border_color(if on { palette.foreground } else { palette.icon })
+        .when(on, |box_| {
+            box_.bg(palette.foreground)
+                .child(glyph(Lucide::Check, palette.background).size(px(12.)))
+        })
+        .when(!enabled, |box_| box_.opacity(0.4))
+}
+
+/// A list row inside a picker.
+fn pick_row(id: impl Into<ElementId>, palette: Palette) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .min_h(px(36.))
+        .px(px(8.))
+        .gap(px(10.))
+        .rounded(px(8.))
+        .text_size(px(13.5))
+        .hover(|style| style.bg(palette.hover))
+}
+
+fn quiet_text(text: impl Into<SharedString>, palette: Palette) -> Div {
+    div()
+        .flex_none()
+        .text_size(px(12.))
+        .text_color(palette.faint)
+        .child(text.into())
+}
+
+impl Workspace {
+    pub(super) fn render_new_project(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let dialog = self.new_project.as_ref()?;
+        let creating = self.project_store.ops.creating.as_ref();
+        let made = creating.and_then(|creating| creating.project.as_ref());
+        let busy = creating.is_some_and(|creating| creating.busy());
+        let title: SharedString = match made {
+            Some(project) if !busy => format!("{} is made", project.name).into(),
+            _ => "New project".into(),
+        };
+        let body = if made.is_some() && !busy {
+            self.render_new_project_partial(palette, cx)
+        } else {
+            self.render_new_project_form(dialog, busy, palette, cx)
+        };
+        let panel = v_flex()
+            .id("new-project-panel")
+            .child(
+                title_row("new-project-close", title, !busy, palette)
+                    .on_click(cx.listener(|this, _, window, cx| this.close_new_project(window, cx))),
+            )
+            .child(
+                div()
+                    .id("new-project-scroll")
+                    .overflow_y_scroll()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .px(px(24.))
+                    .pb(px(20.))
+                    .child(body),
+            )
+            .child(self.render_new_project_footer(palette, cx));
+        Some(dialog_shell(
+            "new-project",
+            520.,
+            palette,
+            cx.listener(|this, _, window, cx| this.close_new_project(window, cx)),
+            panel,
+        ))
+    }
+
+    fn render_new_project_form(
+        &self,
+        dialog: &super::new_project::NewProject,
+        busy: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let creating = self.project_store.ops.creating.as_ref();
+        let refused = creating.and_then(|creating| creating.refused.clone());
+        // The name's refusal shows while the field still holds the refused name.
+        let same_name = creating.is_some_and(|creating| creating.draft.name == dialog.name.read(cx).value().trim());
+        let name_refused = refused
+            .as_ref()
+            .filter(|(_, name)| *name && same_name)
+            .map(|(why, _)| why.clone());
+        let other_refused = refused.filter(|(_, name)| !*name).map(|(why, _)| why);
+        let personal_org = self.personal_org();
+        let org = self.org_shown();
+        let mut body = v_flex().when(busy, |body| body.opacity(0.6));
+        body = body.child(label("Name", None, palette).mt(px(8.))).child(
+            h_flex()
+                .id("new-project-name")
+                .h(px(36.))
+                .px(px(10.))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(if name_refused.is_some() {
+                    palette.status_failed
+                } else {
+                    palette.border
+                })
+                .bg(palette.background)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .child(Input::new(&dialog.name).appearance(false).disabled(busy)),
+                ),
+        );
+        if let Some(why) = name_refused {
+            body = body.child(
+                line("new-project-name-error", Lucide::X, palette.status_failed, why, palette)
+                    .debug_selector(|| "new-project-name-error".into()),
+            );
+        }
+        if !personal_org {
+            let company = dialog.owner == Owner::Company;
+            body = body.child(label("Belongs to", None, palette)).child(
+                h_flex()
+                    .p(px(2.))
+                    .gap(px(2.))
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(palette.border)
+                    .bg(palette.background)
+                    .w_auto()
+                    .flex_none()
+                    .child(
+                        segment(
+                            "new-project-company",
+                            Lucide::Building,
+                            org.clone().into(),
+                            company,
+                            palette,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.set_new_project_owner(Owner::Company, cx))),
+                    )
+                    .child(
+                        segment(
+                            "new-project-personal",
+                            Lucide::User,
+                            "Only me".into(),
+                            !company,
+                            palette,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.set_new_project_owner(Owner::Personal, cx))),
+                    ),
+            );
+            if !company {
+                body = body.child(
+                    line(
+                        "new-project-personal-line",
+                        Lucide::Info,
+                        palette.icon,
+                        format!("Only you see a personal project. You can move it to {org} later; it can't move back."),
+                        palette,
+                    )
+                    .debug_selector(|| "new-project-personal-line".into()),
+                );
+            }
+        }
+        body = body
+            .child(label("Repositories", Some("optional"), palette))
+            .child(self.render_new_project_repos(dialog, palette, cx));
+        if dialog.owner == Owner::Company && !personal_org {
+            body = body
+                .child(label("People and teams", None, palette))
+                .child(self.render_new_project_members(dialog, palette, cx));
+        }
+        if let Some(why) = other_refused {
+            body = body.child(
+                line("new-project-refused", Lucide::X, palette.status_failed, why, palette)
+                    .debug_selector(|| "new-project-refused".into())
+                    .pt(px(16.)),
+            );
+        }
+        body.into_any_element()
+    }
+
+    fn render_new_project_repos(
+        &self,
+        dialog: &super::new_project::NewProject,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let linked = match &dialog.linked {
+            Load::Ready(linked) => linked,
+            Load::Loading => {
+                return quiet_text(format!("Reading {}'s repositories…", self.org_shown()), palette).into_any_element();
+            }
+            Load::Failed(why) => {
+                return line(
+                    "new-project-repos-failed",
+                    Lucide::X,
+                    palette.status_failed,
+                    why.clone(),
+                    palette,
+                )
+                .into_any_element();
+            }
+        };
+        if linked.is_empty() {
+            return self.render_no_linked_repos(palette, cx);
+        }
+        let open = dialog.picker == Some(Picker::Repos);
+        let chips = h_flex()
+            .flex_wrap()
+            .gap(px(6.))
+            .children(dialog.repos.iter().map(|repo| {
+                let picked = repo.clone();
+                chip(
+                    SharedString::from(format!("new-project-chip-{}", repo.key)),
+                    Lucide::GitBranch,
+                    palette.icon,
+                    repo.full_name.clone().into(),
+                    false,
+                    palette,
+                )
+                .child(
+                    div()
+                        .id(SharedString::from(format!("new-project-chip-x-{}", repo.key)))
+                        .cursor_pointer()
+                        .child(glyph(Lucide::X, palette.icon).size(px(12.)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_new_project_repo(picked.clone(), cx))),
+                )
+            }))
+            .child(
+                chip(
+                    "new-project-add-repo",
+                    Lucide::Plus,
+                    palette.icon,
+                    "Add".into(),
+                    false,
+                    palette,
+                )
+                .debug_selector(|| "new-project-add-repo".into())
+                .cursor_pointer()
+                .when(open, |chip| chip.bg(palette.selected))
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_new_project_picker(Picker::Repos, window, cx))),
+            );
+        let mut repos = v_flex().child(chips);
+        if open {
+            let query = dialog.search.read(cx).value().to_lowercase();
+            let projects = self
+                .gateway_projects()
+                .map(|listed| listed.projects.as_slice())
+                .unwrap_or_default();
+            let mut rows: Vec<AnyElement> = Vec::new();
+            if self.github_unknown() {
+                rows.push(
+                    line(
+                        "new-project-github-unknown",
+                        Lucide::Info,
+                        palette.icon,
+                        "Connect GitHub to see which ones you can read.",
+                        palette,
+                    )
+                    .debug_selector(|| "new-project-github-unknown".into())
+                    .px(px(8.))
+                    .pb(px(4.))
+                    .child(
+                        div()
+                            .id("new-project-github-connect")
+                            .text_color(palette.foreground)
+                            .cursor_pointer()
+                            .child("Connect")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.close_new_project(window, cx);
+                                this.open_settings(
+                                    super::SettingsSection::Page(crate::pages::PageId::Cloud),
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    )
+                    .into_any_element(),
+                );
+            }
+            rows.extend(
+                linked
+                    .iter()
+                    .filter(|repo| query.is_empty() || repo.full_name.to_lowercase().contains(&query))
+                    .map(|repo| self.render_repo_row(dialog, repo, projects, palette, cx)),
+            );
+            if rows.is_empty() {
+                rows.push(
+                    quiet_text("No repository matches.", palette)
+                        .px(px(8.))
+                        .py(px(8.))
+                        .into_any_element(),
+                );
+            }
+            let foot = format!(
+                "The repositories {} linked with the Nexus GitHub App.",
+                self.org_shown()
+            );
+            repos = repos.child(picker_box(
+                "new-project-repo-picker",
+                Input::new(&dialog.search).appearance(false).into_any_element(),
+                rows,
+                Some(foot.into()),
+                palette,
+            ));
+        }
+        repos.into_any_element()
+    }
+
+    fn render_repo_row(
+        &self,
+        dialog: &super::new_project::NewProject,
+        repo: &LinkedRepo,
+        projects: &[crate::project_store::ProjectSummary],
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let access = self.repo_access(&repo.full_name);
+        let readable = access != Access::Unreadable;
+        let picked = dialog.picked_repo(&repo.key);
+        let elsewhere = listed_in(projects, &repo.full_name);
+        let pick = repo.clone();
+        let mut row = pick_row(SharedString::from(format!("new-project-repo-{}", repo.key)), palette)
+            .child(checkbox(picked, readable, palette))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .truncate()
+                    .when(!readable, |name| name.text_color(palette.faint))
+                    .child(repo.full_name.clone()),
+            )
+            .when(repo.private, |row| {
+                row.child(glyph(Lucide::Lock, palette.icon).size(px(12.)))
+            });
+        row = if !readable {
+            let why = format!(
+                "Your GitHub account can't read {}. Ask an owner of {} on GitHub for access.",
+                repo.full_name,
+                repo.full_name.split('/').next().unwrap_or_default()
+            );
+            row.debug_selector(|| "new-project-repo-unreadable".into())
+                .child(
+                    h_flex()
+                        .gap(px(4.))
+                        .child(glyph(Lucide::Ban, palette.icon).size(px(12.)))
+                        .child(quiet_text("No access on GitHub", palette)),
+                )
+                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(why.clone()).build(window, cx))
+        } else {
+            row.cursor_pointer()
+                .children((!elsewhere.is_empty()).then(|| quiet_text(format!("In {}", elsewhere.join(", ")), palette)))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_new_project_repo(pick.clone(), cx)))
+        };
+        row.into_any_element()
+    }
+
+    /// The organization has linked no repositories: an admin is sent to Settings › Repositories; a member is told who
+    /// to ask. The project can still be made.
+    fn render_no_linked_repos(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let org = self.org_shown();
+        let admin = self
+            .account
+            .as_ref()
+            .is_some_and(|account| matches!(account.role.as_str(), "owner" | "admin"));
+        v_flex()
+            .id("new-project-no-repos")
+            .debug_selector(|| "new-project-no-repos".into())
+            .gap(px(2.))
+            .px(px(16.))
+            .py(px(16.))
+            .rounded(px(12.))
+            .border_1()
+            .border_color(palette.border)
+            .text_size(px(13.))
+            .text_color(palette.muted)
+            .child(
+                div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.foreground)
+                    .child(format!("{org} has no linked repositories yet")),
+            )
+            .child(if admin {
+                "An admin links them with the Nexus GitHub App, in Settings › Repositories.".to_string()
+            } else {
+                format!("Ask an admin of {org} to link them with the Nexus GitHub App.")
+            })
+            .when(admin, |block| {
+                block.child(
+                    div().pt(px(10.)).child(
+                        project_button(
+                            "new-project-open-repositories",
+                            "Open Repositories",
+                            false,
+                            true,
+                            palette,
+                        )
+                        .h(px(28.))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.close_new_project(window, cx);
+                            this.open_settings(
+                                super::SettingsSection::Page(crate::pages::PageId::Repositories),
+                                window,
+                                cx,
+                            );
+                        })),
+                    ),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_new_project_members(
+        &self,
+        dialog: &super::new_project::NewProject,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let you = self
+            .account
+            .as_ref()
+            .map(|account| {
+                if account.name.is_empty() {
+                    account.email.clone()
+                } else {
+                    account.name.clone()
+                }
+            })
+            .unwrap_or_default();
+        let mut members = v_flex().child(
+            pick_row("new-project-you", palette)
+                .child(avatar(&you, false, palette))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .truncate()
+                        .child(you)
+                        .child(quiet_text(" you", palette)),
+                )
+                .child(quiet_text("Admin", palette)),
+        );
+        for member in &dialog.members {
+            members = members.child(self.render_member_row(dialog, member, palette, cx));
+        }
+        let open = dialog.picker == Some(Picker::People);
+        members = members.child(
+            pick_row("new-project-add-people", palette)
+                .debug_selector(|| "new-project-add-people".into())
+                .cursor_pointer()
+                .text_color(palette.muted)
+                .when(open, |row| row.bg(palette.selected))
+                .child(
+                    div()
+                        .w(px(20.))
+                        .flex()
+                        .justify_center()
+                        .child(glyph(Lucide::Plus, palette.icon)),
+                )
+                .child("Add people or teams")
+                .on_click(
+                    cx.listener(|this, _, window, cx| this.toggle_new_project_picker(Picker::People, window, cx)),
+                ),
+        );
+        if open {
+            members = members.child(self.render_people_picker(dialog, palette, cx));
+        }
+        members.into_any_element()
+    }
+
+    fn render_member_row(
+        &self,
+        dialog: &super::new_project::NewProject,
+        member: &crate::project_create::MemberPick,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = member.who.id.clone();
+        let team = member.who.subject == crate::project_create::Subject::Team;
+        let mut row = pick_row(SharedString::from(format!("new-project-member-{id}")), palette)
+            .child(avatar(&member.who.name, team, palette))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .truncate()
+                    .child(member.who.name.clone())
+                    .when(team && !member.who.detail.is_empty(), |name| {
+                        name.child(quiet_text(format!(" {}", member.who.detail), palette))
+                    }),
+            );
+        if member.who.org_admin {
+            let org = self.org_shown();
+            row = row.child(quiet_text(format!("Admin of {org}"), palette));
+        } else {
+            let (menu_id, remove) = (id.clone(), member.who.clone());
+            row = row
+                .child(
+                    h_flex()
+                        .id(SharedString::from(format!("new-project-role-{id}")))
+                        .gap(px(4.))
+                        .px(px(6.))
+                        .h(px(24.))
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(palette.selected))
+                        .text_size(px(12.))
+                        .text_color(palette.secondary)
+                        .child(member.role.label())
+                        .child(glyph(Lucide::ChevronDown, palette.icon).size(px(12.)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_new_project_role_menu(&menu_id, cx))),
+                )
+                .child(
+                    div()
+                        .id(SharedString::from(format!("new-project-remove-{id}")))
+                        .cursor_pointer()
+                        .child(glyph(Lucide::X, palette.icon).size(px(12.)))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.toggle_new_project_member(remove.clone(), cx)),
+                        ),
+                );
+        }
+        let mut block = v_flex().child(row);
+        if dialog.role_menu.as_deref() == Some(id.as_str()) {
+            let choices = [MemberRole::Member, MemberRole::Admin].map(|role| {
+                let id = id.clone();
+                pick_row(
+                    SharedString::from(format!("new-project-role-{id}-{}", role.as_str())),
+                    palette,
+                )
+                .cursor_pointer()
+                .pl(px(38.))
+                .child(checkbox(member.role == role, true, palette))
+                .child(role.label())
+                .on_click(cx.listener(move |this, _, _, cx| this.set_new_project_role(&id, role, cx)))
+            });
+            block = block.children(choices);
+        }
+        block.into_any_element()
+    }
+
+    fn render_people_picker(
+        &self,
+        dialog: &super::new_project::NewProject,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let query = dialog.search.read(cx).value().to_lowercase();
+        let matches = |who: &&Candidate| {
+            !dialog.picked_member(&who.id)
+                && (query.is_empty()
+                    || who.name.to_lowercase().contains(&query)
+                    || who.detail.to_lowercase().contains(&query))
+        };
+        let you = self
+            .account
+            .as_ref()
+            .and_then(|account| account.person_id.clone().or(account.user_id.clone()));
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (head, list) in [("Teams", &dialog.teams), ("People", &dialog.people)] {
+            match list {
+                Load::Loading => rows.push(
+                    quiet_text(format!("Reading {}…", head.to_lowercase()), palette)
+                        .px(px(8.))
+                        .py(px(6.))
+                        .into_any_element(),
+                ),
+                Load::Failed(why) => rows.push(
+                    quiet_text(why.clone(), palette)
+                        .px(px(8.))
+                        .py(px(6.))
+                        .into_any_element(),
+                ),
+                Load::Ready(list) => {
+                    let found: Vec<&Candidate> = list
+                        .iter()
+                        .filter(matches)
+                        .filter(|who| you.as_deref() != Some(who.id.as_str()))
+                        .collect();
+                    if found.is_empty() {
+                        continue;
+                    }
+                    rows.push(
+                        quiet_text(head, palette)
+                            .px(px(8.))
+                            .pt(px(6.))
+                            .pb(px(2.))
+                            .into_any_element(),
+                    );
+                    for who in found {
+                        let pick = who.clone();
+                        let team = who.subject == crate::project_create::Subject::Team;
+                        rows.push(
+                            pick_row(SharedString::from(format!("new-project-candidate-{}", who.id)), palette)
+                                .cursor_pointer()
+                                .child(avatar(&who.name, team, palette))
+                                .child(div().flex_1().min_w(px(0.)).truncate().child(who.name.clone()))
+                                .child(quiet_text(who.detail.clone(), palette))
+                                .on_click(
+                                    cx.listener(move |this, _, _, cx| this.toggle_new_project_member(pick.clone(), cx)),
+                                )
+                                .into_any_element(),
+                        );
+                    }
+                }
+            }
+        }
+        if rows.is_empty() {
+            rows.push(
+                quiet_text("No one matches.", palette)
+                    .px(px(8.))
+                    .py(px(8.))
+                    .into_any_element(),
+            );
+        }
+        picker_box(
+            "new-project-people-picker",
+            Input::new(&dialog.search).appearance(false).into_any_element(),
+            rows,
+            None,
+            palette,
+        )
+        .into_any_element()
+    }
+
+    /// A made project with a step missing: what saved, what didn't and why.
+    fn render_new_project_partial(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let Some(creating) = self.project_store.ops.creating.as_ref() else {
+            return div().into_any_element();
+        };
+        let mut body = v_flex().debug_selector(|| "new-project-partial".into()).child(
+            quiet_text(
+                "One part didn't save. The project stays; Retry finishes only what's missing.",
+                palette,
+            )
+            .pt(px(4.)),
+        );
+        let repos: Vec<_> = creating
+            .writes
+            .iter()
+            .filter(|write| matches!(write.step, Step::Repo(_)))
+            .collect();
+        if !repos.is_empty() {
+            body = body
+                .child(label("Repositories", None, palette))
+                .child(h_flex().flex_wrap().gap(px(6.)).children(repos.iter().map(|write| {
+                    let Step::Repo(repo) = &write.step else { unreachable!() };
+                    let failed = matches!(write.state, StepState::Failed(_));
+                    let (icon, color) = state_icon(&write.state, palette);
+                    chip(
+                        SharedString::from(format!("new-project-saved-{}", repo.key)),
+                        icon,
+                        color,
+                        repo.full_name.clone().into(),
+                        failed,
+                        palette,
+                    )
+                })));
+            for write in &repos {
+                if let StepState::Failed(why) = &write.state {
+                    body = body.child(line(
+                        SharedString::from(format!("new-project-why-{}", write.key)),
+                        Lucide::X,
+                        palette.status_failed,
+                        why.clone(),
+                        palette,
+                    ));
+                }
+            }
+        }
+        let members: Vec<_> = creating
+            .writes
+            .iter()
+            .filter(|write| matches!(write.step, Step::Member(_)))
+            .collect();
+        if !members.is_empty() {
+            body = body.child(label("People and teams", None, palette));
+            for write in members {
+                let Step::Member(member) = &write.step else { continue };
+                let (icon, color) = state_icon(&write.state, palette);
+                body = body.child(
+                    pick_row(
+                        SharedString::from(format!("new-project-saved-member-{}", member.who.id)),
+                        palette,
+                    )
+                    .child(avatar(
+                        &member.who.name,
+                        member.who.subject == crate::project_create::Subject::Team,
+                        palette,
+                    ))
+                    .child(div().flex_1().min_w(px(0.)).truncate().child(member.who.name.clone()))
+                    .child(glyph(icon, color).size(px(12.)))
+                    .child(quiet_text(member.role.label(), palette)),
+                );
+                if let StepState::Failed(why) = &write.state {
+                    body = body.child(line(
+                        SharedString::from(format!("new-project-why-{}", write.key)),
+                        Lucide::X,
+                        palette.status_failed,
+                        why.clone(),
+                        palette,
+                    ));
+                }
+            }
+        }
+        let _ = cx;
+        body.into_any_element()
+    }
+
+    fn render_new_project_footer(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let creating = self.project_store.ops.creating.as_ref();
+        let busy = creating.is_some_and(|creating| creating.busy());
+        let made = creating.is_some_and(|creating| creating.project.is_some());
+        let offline = self.projects_offline();
+        let note: Option<(Lucide, SharedString)> =
+            if let Some(progress) = creating.and_then(|creating| creating.progress()) {
+                Some((Lucide::LoaderCircle, progress.into()))
+            } else if offline {
+                Some((
+                    Lucide::CloudOff,
+                    "You're offline. Create waits until Nexus reconnects.".into(),
+                ))
+            } else if made {
+                None
+            } else if self
+                .new_project
+                .as_ref()
+                .is_some_and(|dialog| dialog.owner == Owner::Company)
+                && !self.personal_org()
+            {
+                Some((
+                    Lucide::Info,
+                    "Members see its sessions. GitHub still decides who reads each repo.".into(),
+                ))
+            } else {
+                None
+            };
+        let mut footer = h_flex()
+            .px(px(24.))
+            .py(px(16.))
+            .gap(px(8.))
+            .border_t_1()
+            .border_color(palette.border)
+            .child(
+                h_flex()
+                    .id("new-project-note")
+                    .debug_selector(|| "new-project-note".into())
+                    .flex_1()
+                    .min_w(px(0.))
+                    .gap(px(8.))
+                    .items_start()
+                    .text_size(px(12.))
+                    .line_height(px(17.))
+                    .text_color(palette.faint)
+                    .children(note.map(|(icon, text)| {
+                        h_flex()
+                            .gap(px(8.))
+                            .items_start()
+                            .child(div().pt(px(2.5)).child(glyph(icon, palette.icon).size(px(12.))))
+                            .child(div().flex_1().min_w(px(0.)).child(text))
+                    })),
+            );
+        if made && !busy {
+            let missing = creating.map(|creating| creating.missing().len()).unwrap_or(0);
+            footer = footer
+                .child(
+                    project_button("new-project-open", "Open project", false, true, palette)
+                        .on_click(cx.listener(|this, _, window, cx| this.open_partial_project(window, cx))),
+                )
+                .child({
+                    let enabled = !offline && missing > 0;
+                    let label: &'static str = match missing {
+                        1 => "Retry 1",
+                        2 => "Retry 2",
+                        3 => "Retry 3",
+                        _ => "Retry",
+                    };
+                    project_button("new-project-retry", label, true, enabled, palette).when(enabled, |button| {
+                        button.on_click(cx.listener(|this, _, _, cx| this.retry_create(cx)))
+                    })
+                });
+        } else {
+            let can_create = self.new_project_blocked(cx).is_none();
+            footer = footer
+                .child(
+                    project_button("new-project-cancel", "Cancel", false, !busy, palette).when(!busy, |button| {
+                        button.on_click(cx.listener(|this, _, window, cx| this.close_new_project(window, cx)))
+                    }),
+                )
+                .child(
+                    project_button(
+                        "new-project-create",
+                        if busy { "Creating…" } else { "Create project" },
+                        true,
+                        can_create,
+                        palette,
+                    )
+                    .when(can_create, |button| {
+                        button.on_click(cx.listener(|this, _, window, cx| this.submit_new_project(window, cx)))
+                    }),
+                );
+        }
+        footer.into_any_element()
+    }
+}
+
+/// A step's mark: done, working, waiting or failed.
+fn state_icon(state: &StepState, palette: Palette) -> (Lucide, Hsla) {
+    match state {
+        StepState::Done => (Lucide::Check, palette.status_running),
+        StepState::Running => (Lucide::LoaderCircle, palette.muted),
+        StepState::Waiting => (Lucide::Circle, palette.faint),
+        StepState::Failed(_) => (Lucide::X, palette.status_failed),
+    }
+}
+
+/// A person's initials, or a team's icon, in a 20 px square.
+pub(super) fn avatar(name: &str, team: bool, palette: Palette) -> Div {
+    let initials: String = name
+        .split_whitespace()
+        .filter_map(|word| word.chars().next())
+        .take(2)
+        .collect::<String>()
+        .to_uppercase();
+    div()
+        .flex_none()
+        .size(px(20.))
+        .rounded(px(6.))
+        .bg(palette.selected)
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(10.))
+        .font_family(crate::pages::ui::MONO)
+        .text_color(palette.secondary)
+        .when(team, |avatar| {
+            avatar.child(glyph(Lucide::Users, palette.icon).size(px(12.)))
+        })
+        .when(!team, |avatar| avatar.child(initials))
+}

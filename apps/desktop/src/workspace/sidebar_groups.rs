@@ -247,18 +247,44 @@ impl Workspace {
                                     cx.notify();
                                 }))
                                 .children(self.account_gateway().is_some().then(|| {
-                                    item(
-                                        "project-new",
-                                        Lucide::FolderPlus,
-                                        tr("New project"),
-                                        tr("A name for work with no code"),
-                                    )
-                                    .on_click(cx.listener(
-                                        |this, _, window, cx| {
+                                    // Gateway mode: the New project dialog, off while offline. Local mode: as before.
+                                    if !self.projects_mode.mode().gateway() {
+                                        return item(
+                                            "project-new",
+                                            Lucide::FolderPlus,
+                                            tr("New project"),
+                                            tr("A name for work with no code"),
+                                        )
+                                        .on_click(cx.listener(|this, _, window, cx| {
                                             cx.stop_propagation();
                                             this.begin_new_project(false, window, cx);
-                                        },
-                                    ))
+                                        }))
+                                        .into_any_element();
+                                    }
+                                    let detail = format!("Repos and people, in {}", self.org_shown());
+                                    let row = item("project-new", Lucide::FolderPlus, tr("New project"), detail.into());
+                                    if self.projects_offline() {
+                                        return v_flex()
+                                            .child(row.opacity(0.4).cursor_default())
+                                            .child(
+                                                super::new_project_view::line(
+                                                    "project-new-offline",
+                                                    Lucide::Info,
+                                                    palette.icon,
+                                                    "You're offline. New projects wait until Nexus reconnects.",
+                                                    palette,
+                                                )
+                                                .debug_selector(|| "project-new-offline".into())
+                                                .px(px(8.))
+                                                .pb(px(4.)),
+                                            )
+                                            .into_any_element();
+                                    }
+                                    row.on_click(cx.listener(|this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.open_new_project(window, cx);
+                                    }))
+                                    .into_any_element()
                                 }))
                                 .child(
                                     item(

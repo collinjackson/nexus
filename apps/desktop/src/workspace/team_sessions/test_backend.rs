@@ -13,6 +13,9 @@ pub(super) struct Pending {
     pub verb: Verb,
     pub path: String,
     pub body: Option<Value>,
+    /// A keyed write's `Idempotency-Key` (`Backend::write_keyed`).
+    #[allow(dead_code)]
+    pub key: Option<String>,
     pub answer: oneshot::Sender<nexus_client::Result<Value>>,
     pub consumed: Arc<AtomicBool>,
 }
@@ -55,6 +58,55 @@ impl BackendFixture {
             .unwrap_or_else(|| panic!("No pending request for {path}"));
         pending.remove(index)
     }
+    /// Every write still waiting for an answer, by path, in the order sent: reads (the list's, presence…) are left out.
+    #[allow(dead_code)]
+    pub fn waiting(&self) -> Vec<String> {
+        self.pending
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| !request.answer.is_canceled() && request.verb != Verb::Get)
+            .map(|request| request.path.clone())
+            .collect()
+    }
+    /// Whether a request for `path` with `verb` waits.
+    #[allow(dead_code)]
+    pub fn waits(&self, verb: Verb, path: &str) -> bool {
+        self.pending
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|request| !request.answer.is_canceled() && request.verb == verb && request.path == path)
+    }
+    /// The pending request for `path` with `verb`, taken.
+    #[allow(dead_code)]
+    pub fn take_verb(&self, verb: Verb, path: &str) -> Pending {
+        let mut pending = self.pending.lock().unwrap();
+        let index = pending
+            .iter()
+            .position(|request| request.path == path && request.verb == verb && !request.answer.is_canceled())
+            .unwrap_or_else(|| panic!("No pending {verb:?} {path}"));
+        pending.remove(index)
+    }
+    fn pend(&self, verb: Verb, path: String, body: Option<Value>, key: Option<String>) -> DetailedRequest {
+        let (answer, result) = oneshot::channel();
+        let consumed = Arc::new(AtomicBool::new(false));
+        self.pending.lock().unwrap().push(Pending {
+            verb,
+            path,
+            body,
+            key,
+            answer,
+            consumed: consumed.clone(),
+        });
+        Box::pin(async move {
+            let value = result.await.unwrap_or_else(|_| {
+                Err(nexus_client::error::Transport::Other("fixture request cancelled".into()).into())
+            });
+            consumed.store(true, Ordering::SeqCst);
+            value
+        })
+    }
 }
 #[allow(unused_variables)] // Other Backend operations must never run in this focused fixture.
 impl Backend for BackendFixture {
@@ -86,22 +138,10 @@ impl Backend for BackendFixture {
         Box::pin(async move { answer.await.map_err(|error| error.to_string()) })
     }
     fn request_typed(&self, verb: Verb, path: String, body: Option<Value>) -> DetailedRequest {
-        let (answer, result) = oneshot::channel();
-        let consumed = Arc::new(AtomicBool::new(false));
-        self.pending.lock().unwrap().push(Pending {
-            verb,
-            path,
-            body,
-            answer,
-            consumed: consumed.clone(),
-        });
-        Box::pin(async move {
-            let value = result.await.unwrap_or_else(|_| {
-                Err(nexus_client::error::Transport::Other("fixture request cancelled".into()).into())
-            });
-            consumed.store(true, Ordering::SeqCst);
-            value
-        })
+        self.pend(verb, path, body, None)
+    }
+    fn write_keyed(&self, verb: Verb, path: String, body: Option<Value>, key: String) -> DetailedRequest {
+        self.pend(verb, path, body, Some(key))
     }
     fn text(&self, path: String) -> TextRequest {
         panic!("Unexpected viewer fixture call: text")

@@ -44,7 +44,7 @@ pub(super) struct CloudUi {
     pub missing: Option<CloudRepo>,
     /// The server `missing` was picked for; None for this computer.
     pub missing_on: Option<String>,
-    repos: Option<Result<Vec<CloudRepo>, SharedString>>,
+    pub(super) repos: Option<Result<Vec<CloudRepo>, SharedString>>,
     search: Entity<InputState>,
     pub query: String,
     /// The project menu's lit row, for Up, Down and Enter from its search (`project_picks`).
