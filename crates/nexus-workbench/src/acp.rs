@@ -21,6 +21,8 @@ pub use crate::harness::legacy_acp_args as args;
 pub struct Profile {
     pub name: Cow<'static, str>,
     pub sign_in: Option<Cow<'static, str>>,
+    /// When set, refuse to open if the agent advertises any competing sign-in method.
+    pub subscription_auth: Option<SubscriptionAuth>,
     pub sign_in_help: Cow<'static, str>,
     pub meta: fn() -> Value,
     pub modes: Option<ModeMapping>,
@@ -33,15 +35,42 @@ pub struct Profile {
     pub own_turn_quiet: Duration,
 }
 
+/// Methods a personal subscription session may advertise at initialization.
+pub struct SubscriptionAuth {
+    pub required: &'static str,
+    pub optional: &'static [&'static str],
+}
+
+impl SubscriptionAuth {
+    fn accepts(&self, advertised: &Value) -> bool {
+        let Some(methods) = advertised.as_array() else {
+            return false;
+        };
+        methods
+            .iter()
+            .any(|method| method["id"].as_str() == Some(self.required))
+            && methods.iter().all(|method| {
+                method["id"]
+                    .as_str()
+                    .is_some_and(|id| id == self.required || self.optional.contains(&id))
+            })
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct ModeMapping {
     pub native: fn(PermissionMode) -> Option<&'static str>,
     pub observed: fn(Option<&str>) -> Option<PermissionMode>,
     /// Require a known opening mode and a successful switch before releasing the first prompt.
     pub confirm_opening: bool,
+    /// Some agents omit the opening mode. Require an explicit set_mode acknowledgement instead.
+    pub accepts_unreported_opening: bool,
     /// Selects a native mode using any available Auto evidence.
     /// Returning the original mode after a refusal means there is no fallback.
     pub requested: fn(PermissionMode, Option<bool>) -> Option<&'static str>,
+    /// Whether a change from the mode the agent started in to this one needs a new start, because the agent reads that
+    /// part of a mode only as it starts (OpenCode's permission rules). Such a change is refused while the agent runs.
+    pub at_start: fn(PermissionMode, PermissionMode) -> bool,
 }
 
 pub struct AutoMode {
@@ -155,6 +184,8 @@ pub struct Driver {
     /// A revert took the session back: the agent keeps the reverted turns, which is said once the conversation opens.
     reverted: bool,
     mode: PermissionMode,
+    /// The mode the agent started in ([`ModeMapping::at_start`]).
+    started_mode: PermissionMode,
     /// Whether the agent offers its `auto` mode: false once the session's answer lists modes without it, or the agent refused it.
     /// None while not known: a session's answer that lists no modes.
     auto_offered: Option<bool>,
@@ -168,6 +199,8 @@ pub struct Driver {
     model: Option<String>,
     /// The model to ask for as the conversation opens.
     wanted_model: Option<String>,
+    /// The values of the agent's `model` option, as the conversation opened ([`Driver::model_value`]).
+    model_values: Vec<String>,
     required_launch_model: bool,
     effort: Option<Effort>,
     /// What "Default" is, for a change back to it: the agent's first model (the picker's Default row names it), and the
@@ -229,11 +262,13 @@ impl Driver {
             rewind_required: start.resume && start.rewind_required,
             reverted: start.resume && start.rewind.is_some() && !start.rewind_required,
             mode: start.mode,
+            started_mode: start.mode,
             auto_offered: None,
             modes_sent: 0,
             in_force: (0, PermissionMode::Default),
             model: None,
             wanted_model: start.model.map(String::from),
+            model_values: Vec::new(),
             required_launch_model: false,
             effort: start.effort,
             default_model: None,
@@ -346,6 +381,19 @@ impl Driver {
         }
     }
 
+    /// A session's model as the agent's `model` option lists it. OpenCode on Gateway lists Gateway's models under its
+    /// `nexus` provider (`nexus/zai/glm-5.3`), while the session keeps Gateway's id (`zai/glm-5.3`). Any other id, and
+    /// any id before the conversation opens, stays as it is.
+    fn model_value(&self, model: &str) -> String {
+        let listed = |value: &str| self.model_values.iter().any(|listed| listed == value);
+        let gateway = format!("nexus/{model}");
+        if !listed(model) && listed(&gateway) {
+            gateway
+        } else {
+            model.to_string()
+        }
+    }
+
     fn thought_level(&self, effort: Effort) -> Option<&'static str> {
         (self.profile.levels.as_ref()?.value)(effort)
     }
@@ -435,6 +483,13 @@ impl Driver {
                 .map(String::from)
         };
         self.model = current("model");
+        self.model_values = option("model")
+            .and_then(|option| option.get("options"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|choice| choice.get("value").and_then(Value::as_str).map(String::from))
+            .collect();
         self.default_model = option("model")
             .and_then(|option| option.pointer("/options/0/value"))
             .and_then(Value::as_str)
@@ -460,13 +515,16 @@ impl Driver {
             .and_then(Value::as_str)
             .map(String::from)
             .or_else(|| current("mode"));
+        let observed = self
+            .profile
+            .modes
+            .and_then(|modes| (modes.observed)(opened_in.as_deref()));
         if let Some(modes) = self.profile.modes {
-            let observed = (modes.observed)(opened_in.as_deref());
             if modes.confirm_opening {
                 if (modes.requested)(self.mode, self.auto_offered).is_none() {
                     return self.refuse_opening_mode("This mode is unavailable.");
                 }
-                if observed.is_none() {
+                if observed.is_none() && !modes.accepts_unreported_opening {
                     return self.refuse_opening_mode("The agent did not report a supported mode.");
                 }
             }
@@ -483,6 +541,7 @@ impl Driver {
         if let Some(model) = self
             .wanted_model
             .take()
+            .map(|model| self.model_value(&model))
             .filter(|model| self.model.as_ref() != Some(model))
         {
             let asked = Asked::Model {
@@ -492,7 +551,8 @@ impl Driver {
             settings.extend(self.set_option(asked, "model", &model));
         }
         if let Some(modes) = self.profile.modes
-            && (modes.requested)(self.mode, self.auto_offered) != (modes.native)(self.in_force.1)
+            && ((modes.accepts_unreported_opening && observed.is_none())
+                || (modes.requested)(self.mode, self.auto_offered) != (modes.native)(self.in_force.1))
         {
             settings.extend(self.set_mode(self.mode, None));
         }
@@ -676,6 +736,8 @@ impl Driver {
                     output_tokens: tokens("outputTokens"),
                     cache_read_tokens: tokens("cachedReadTokens"),
                     cache_write_tokens: tokens("cachedWriteTokens"),
+                    // ACP reports no cache lifetime: these sessions show no warm-cache timer.
+                    cache_writes: None,
                 },
                 parent: None,
             });
@@ -737,6 +799,17 @@ impl Driver {
         let result = message.get("result").cloned().unwrap_or(Value::Null);
         match (asked, error) {
             (Asked::Initialize, None) => {
+                if let Some(auth) = &self.profile.subscription_auth {
+                    if !auth.accepts(&result["authMethods"]) {
+                        return Driver::fail(format!(
+                            "{} could not verify subscription-only authentication. Check the Grok model and API key settings.",
+                            self.profile.name
+                        ));
+                    }
+                    if self.resume && result.pointer("/agentCapabilities/loadSession") != Some(&Value::Bool(true)) {
+                        return Driver::fail(format!("{} does not support loading this session.", self.profile.name));
+                    }
+                }
                 self.version = result
                     .pointer("/agentInfo/version")
                     .and_then(Value::as_str)
@@ -1350,6 +1423,15 @@ impl Protocol for Driver {
                             error: Some(format!("{} does not offer this permission mode.", self.profile.name)),
                         }];
                     }
+                    Some(modes) if (modes.at_start)(self.started_mode, mode) => {
+                        return vec![Out::Ack {
+                            request_id: request,
+                            error: Some(format!(
+                                "{} takes this permission mode only as it starts. Stop the session, then pick it.",
+                                self.profile.name
+                            )),
+                        }];
+                    }
                     Some(_) => {}
                 }
                 self.mode = mode;
@@ -1381,6 +1463,7 @@ impl Protocol for Driver {
                 request,
                 model: Some(model),
             } => {
+                let model = self.model_value(&model);
                 let asked = Asked::Model {
                     request: Some(request.clone()),
                     model: model.clone(),

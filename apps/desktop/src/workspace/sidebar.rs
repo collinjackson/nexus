@@ -309,6 +309,7 @@ impl Workspace {
                     .then(|| self.render_setup_checklist(palette, cx))
                     .flatten(),
             )
+            .children(self.render_sidebar_awake(palette, cx))
             .child(self.render_person(palette, cx))
             // The pointer on the card holds the session rows (`sidebar_hold.rs`).
             .relative()
@@ -360,11 +361,12 @@ impl Workspace {
     }
 
     /// The organization's switcher (`OrgSwitcher` in Nexus UI's `shell.tsx`). With a logo it shows it, the name and
-    /// "by NEXUS" under it (`OrgBrand`); without one, the initials.
+    /// "by NEXUS" under it (`OrgBrand`); without one, the initials. A build without the wordmark (`WORDMARK_HELD`) shows
+    /// the name alone.
     fn render_org(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let (name, mark) = self.org_mark(palette);
         let has_logo = self.account.as_ref().is_some_and(|account| account.org_logo.is_some());
-        let label = if has_logo {
+        let label = if has_logo && !crate::assets::WORDMARK_HELD {
             v_flex()
                 .flex_1()
                 .min_w(px(0.))
@@ -626,9 +628,9 @@ impl Workspace {
         } else {
             super::project_list::arrange(merged, self.groups.groups.project_order())
         };
-        // Dragging stays on internal builds until the production switch (`channel.rs`); stable keeps the merged order.
+        // Every build drags projects. A search turns dragging off: its partial list can't give a whole order.
         let keys: Option<std::rc::Rc<[String]>> =
-            (!filtering && crate::channel::internal()).then(|| merged.iter().map(|entry| entry.key()).collect());
+            (!filtering).then(|| merged.iter().map(|entry| entry.key()).collect());
         let projects = merged.into_iter().map(|entry| {
             let slot = keys.clone().map(|listed| super::project_drag::ProjectSlot {
                 key: entry.key(),
@@ -754,7 +756,10 @@ impl Workspace {
                             let id = id.clone();
                             move |this| this.overlay.project_menu().map(String::as_str) == Some(id.as_str())
                         },
-                        move |this, _, cx| this.toggle_project_menu(&id, cx),
+                        {
+                            let members = members.clone();
+                            move |this, _, cx| this.toggle_project_menu(&id, &members, cx)
+                        },
                     )
                 });
             let head = h_flex()
@@ -785,10 +790,11 @@ impl Workspace {
                 }))
                 .on_mouse_down(MouseButton::Right, {
                     let id = project.id.clone();
+                    let members = members.clone();
                     cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
                         this.open_overlay(Overlay::ProjectMenu(id.clone()));
-                        cx.notify();
+                        this.read_project_menu_trust(&members, cx);
                     })
                 })
                 // The actions slide in on hover, so a press can land where "+" is going before its hitbox is there.
@@ -833,7 +839,7 @@ impl Workspace {
                     })
                 })
                 .when(menu_open, |head| {
-                    head.child(self.render_project_actions(project, &ids, palette, cx))
+                    head.child(self.render_project_actions(project, &ids, palette, window, cx))
                 });
             // While the group folds, its rows' moving marks fold and fade with it (`sidebar_marks::in_place_while`).
             let gliding = self.sidebar_hold.moving(&project.id, moment);
@@ -971,21 +977,23 @@ impl Workspace {
         cx.notify();
     }
 
-    fn toggle_project_menu(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.overlay.project_menu().map(String::as_str) == Some(id) {
+    pub(super) fn toggle_project_menu(&mut self, id: &str, ids: &[String], cx: &mut Context<Self>) {
+        if self.overlay.project_menu().is_some_and(|open| open == id) {
             self.overlay.close_project_menu();
+            cx.notify();
         } else {
             self.open_overlay(Overlay::ProjectMenu(id.to_string()));
+            self.read_project_menu_trust(ids, cx);
         }
-        cx.notify();
     }
 
-    /// A project's menu (`ProjectMenu`): Pin or Unpin, and Archive. Both act on every copy of its repository (`ids`).
+    /// The actions for a Code project.
     fn render_project_actions(
         &self,
         project: &code::CodeProject,
         ids: &[String],
         palette: Palette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let (pin_icon, pin_label) = if project.pinned {
@@ -1004,14 +1012,14 @@ impl Workspace {
         };
         let archive = {
             let ids = ids.to_vec();
-            menu_row("project-archive", Lucide::Archive, tr("Archive project"), palette).on_click(cx.listener(
-                move |this, _, _, cx| {
+            menu_row("project-archive", Lucide::Archive, tr("Archive project"), palette)
+                .debug_selector(|| "project-archive".into())
+                .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     for id in &ids {
                         this.update_project(id.clone(), None, Some(true), cx);
                     }
-                },
-            ))
+                }))
         };
         div().absolute().right_0().top(px(ROW)).child(
             deferred(
@@ -1020,18 +1028,28 @@ impl Workspace {
                     .offset(point(px(0.), px(2.)))
                     .snap_to_window_with_margin(px(8.))
                     .child(
-                        menu_box(
-                            SharedString::from(format!("project-menu-{}", project.id)),
-                            200.,
-                            palette,
-                        )
-                        .text_size(px(ROW_TEXT))
-                        .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                            this.overlay.close_project_menu();
-                            cx.notify();
-                        }))
-                        .child(pin)
-                        .child(archive),
+                        // Reserve the full height for window snapping. Late reads must leave Archive in place.
+                        div().h(px(3. * MENU_ROW_HEIGHT + 12.)).child(
+                            menu_box(
+                                SharedString::from(format!("project-menu-{}", project.id)),
+                                200.,
+                                palette,
+                            )
+                            .text_size(px(ROW_TEXT))
+                            .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                                this.overlay.close_project_menu();
+                                cx.notify();
+                            }))
+                            .child(pin)
+                            .child(archive)
+                            .children(self.render_project_trust(
+                                &project.id,
+                                ids,
+                                palette,
+                                window,
+                                cx,
+                            )),
+                        ),
                     ),
             )
             .with_priority(1),
@@ -1558,6 +1576,24 @@ pub(super) fn status_mark(id: &str, status: Status, palette: Palette) -> AnyElem
                 )
                 .into_any_element()
         }
+        // The background mark's ring with still clock hands, in its place: it does not move, so it is drawn here, not
+        // over the list (`sidebar_marks::wake_mark`).
+        Status::Scheduled | Status::ScheduledUnread => {
+            let at = px((MARK - super::sidebar_marks::ORBIT) / 2.);
+            frame
+                .child(
+                    div()
+                        .absolute()
+                        .top(at)
+                        .left(at)
+                        .size(px(super::sidebar_marks::ORBIT))
+                        .child(super::sidebar_marks::wake_mark(
+                            status == Status::ScheduledUnread,
+                            palette,
+                        )),
+                )
+                .into_any_element()
+        }
         Status::Failed => frame
             .child(glyph(Lucide::X, palette.destructive).size(px(12.)))
             .into_any_element(),
@@ -1616,8 +1652,8 @@ pub(super) fn session_state_word(status: Status, background: usize, palette: Pal
     )
 }
 
-/// What a session's row in the sidebar says in place of its age. Work left in the background says nothing there: the
-/// row keeps its age, its status mark shows the work, and the hover card (`session_peek.rs`) counts and lists it.
+/// What a session's row in the sidebar says in place of its age. Work left in the background, or a wake-up, says
+/// nothing there: the row keeps its age, its status mark shows it, and the hover card (`session_peek.rs`) tells more.
 pub(super) fn row_state_word(status: Status, palette: Palette) -> Option<AnyElement> {
     row_state_text(status)?;
     state_word(status, palette)
@@ -1626,7 +1662,7 @@ pub(super) fn row_state_word(status: Status, palette: Palette) -> Option<AnyElem
 /// The words of [`row_state_word`].
 pub(super) fn row_state_text(status: Status) -> Option<SharedString> {
     match status {
-        Status::Background | Status::BackgroundUnread => None,
+        Status::Background | Status::BackgroundUnread | Status::Scheduled | Status::ScheduledUnread => None,
         status => state_text(status, 0),
     }
 }
@@ -1640,17 +1676,20 @@ pub(super) fn state_text(status: Status, background: usize) -> Option<SharedStri
             .replace("{count}", &background.to_string())
             .into(),
         Status::Background | Status::BackgroundUnread => tr("In background"),
+        Status::Scheduled | Status::ScheduledUnread => tr("Scheduled"),
         Status::Failed | Status::Idle => return None,
     })
 }
 
 /// The strongest state among sessions, for a group that hides them (a folded project): needing the person outranks
-/// working, and working outranks work left in the background. None when none of them works or waits.
+/// working, working outranks work left in the background, and that outranks a wake-up. None when none of them works,
+/// waits or is scheduled.
 pub(super) fn loudest(statuses: impl IntoIterator<Item = Status>) -> Option<Status> {
     let rank = |status: Status| match status {
-        Status::NeedsYou => 3,
-        Status::Running => 2,
-        Status::Background | Status::BackgroundUnread => 1,
+        Status::NeedsYou => 4,
+        Status::Running => 3,
+        Status::Background | Status::BackgroundUnread => 2,
+        Status::Scheduled | Status::ScheduledUnread => 1,
         Status::Failed | Status::Idle => 0,
     };
     statuses
@@ -1660,6 +1699,7 @@ pub(super) fn loudest(statuses: impl IntoIterator<Item = Status>) -> Option<Stat
         // A folded group says only that something runs behind it, not that a reply waits in one of its sessions.
         .map(|status| match status {
             Status::BackgroundUnread => Status::Background,
+            Status::ScheduledUnread => Status::Scheduled,
             status => status,
         })
 }
@@ -1741,17 +1781,28 @@ fn icon_button(id: &'static str, icon: Lucide, palette: Palette) -> Stateful<Div
         .child(glyph(icon, palette.icon).size(px(16.)))
 }
 
+const MENU_ROW_HEIGHT: f32 = 30.;
+
 fn menu_row(id: &'static str, icon: Lucide, label: impl Into<SharedString>, palette: Palette) -> Stateful<Div> {
     let label: SharedString = label.into();
+    menu_row_with_icon_color(id, icon, label, palette.icon)
+        .cursor_pointer()
+        .hover(|style| menu_item_hover(style, palette))
+}
+
+pub(super) fn menu_row_with_icon_color(
+    id: &'static str,
+    icon: Lucide,
+    label: impl IntoElement,
+    icon_color: Hsla,
+) -> Stateful<Div> {
     h_flex()
         .id(id)
-        .h(px(30.))
+        .h(px(MENU_ROW_HEIGHT))
         .px(px(8.))
         .gap(px(8.))
         .rounded(px(8.))
-        .cursor_pointer()
-        .hover(|style| menu_item_hover(style, palette))
-        .child(glyph(icon, palette.icon).size(px(16.)))
+        .child(glyph(icon, icon_color).size(px(16.)))
         .child(label)
 }
 
@@ -1794,6 +1845,10 @@ mod tests {
         assert_eq!(loudest([Idle, BackgroundUnread]), Some(Background));
         assert_eq!(loudest([Background, Running]), Some(Running));
         assert_eq!(loudest([Background, NeedsYou]), Some(NeedsYou));
+        // A wake-up is quieter than work that runs, and louder than rest.
+        assert_eq!(loudest([Idle, ScheduledUnread]), Some(Scheduled));
+        assert_eq!(loudest([Scheduled, Background]), Some(Background));
+        assert_eq!(loudest([Failed, Scheduled]), Some(Scheduled));
     }
 
     #[test]
@@ -1802,6 +1857,9 @@ mod tests {
         // The status mark shows the work and the hover card counts it: the row says nothing about it.
         assert_eq!(row_state_text(Background), None);
         assert_eq!(row_state_text(BackgroundUnread), None);
+        // A wake-up too: the hover card says when.
+        assert_eq!(row_state_text(Scheduled), None);
+        assert_eq!(row_state_text(ScheduledUnread), None);
         assert_eq!(row_state_text(Running).as_deref(), Some("Working"));
         assert_eq!(row_state_text(NeedsYou).as_deref(), Some("Needs you"));
         assert_eq!(row_state_text(Idle), None);

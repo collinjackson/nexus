@@ -153,6 +153,7 @@ fn one_model(id: &str) -> Vec<nexus_workbench::agent_models::Model> {
         name: id.into(),
         efforts: Vec::new(),
         resolved_id: None,
+        fast: false,
     }]
 }
 
@@ -196,6 +197,8 @@ impl Machine for SlowDiscovery {
                 SessionAgent::Cursor => None,
                 #[cfg(feature = "opencode")]
                 SessionAgent::Opencode => None,
+                #[cfg(feature = "grok")]
+                SessionAgent::Grok => None,
                 SessionAgent::Claude | SessionAgent::Nexus => None,
             }
         })
@@ -736,6 +739,8 @@ async fn overview_answers_as_the_code_page_reads_it() {
         json!({ "agent": "cursor", "path": null, "version": null }),
         #[cfg(feature = "opencode")]
         json!({ "agent": "opencode", "path": null, "version": null }),
+        #[cfg(feature = "grok")]
+        json!({ "agent": "grok", "path": null, "version": null }),
     ];
     assert_eq!(
         overview,
@@ -1099,6 +1104,7 @@ fn every_agent_tree_field_is_in_the_contract() {
             output_tokens: 0,
             cache_read_tokens: 0,
             cache_write_tokens: 0,
+            cache_writes: None,
             cost_usd: 0.0,
             parent: parent.clone(),
         },
@@ -1345,6 +1351,7 @@ async fn every_shared_command_takes_the_contracts_arguments() {
         ("wb_queue_cancel", json!({ "threadId": t, "seq": 2 })),
         ("wb_queue_edit", json!({ "threadId": t, "seq": 2, "text": "x" })),
         ("wb_queue_move", json!({ "threadId": t, "seq": 2, "before": null })),
+        ("wb_queue_hold", json!({ "threadId": t, "seq": 2, "on": true })),
         ("wb_queue_steer", json!({ "threadId": t, "seq": 2 })),
         ("wb_interrupt", json!({ "threadId": t })),
         ("wb_task_stop", json!({ "threadId": t, "taskId": "a1" })),

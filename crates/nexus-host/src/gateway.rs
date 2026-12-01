@@ -764,6 +764,13 @@ impl Host for HeadlessHost {
                     names
                 })
                 .filter(|names| !names.is_empty());
+            // OpenCode lists only the models its config names: on Gateway, every model the organization allows.
+            let opencode_catalog =
+                if client_agent == nexus_client::agent_entries::Agent::Opencode && request.via != Via::Subscription {
+                    nexus_workbench::opencode_catalog::gateway_catalog(&client, &data).await
+                } else {
+                    None
+                };
             let (args, env) = nexus_workbench::agent_launch::launch(
                 client_agent,
                 &program,
@@ -780,7 +787,7 @@ impl Host for HeadlessHost {
                     } else {
                         Route::Gateway
                     },
-                    model_catalog: None,
+                    model_catalog: opencode_catalog.as_deref(),
                     web_search: false,
                     args,
                     env,
@@ -1073,7 +1080,7 @@ mod tests {
     }
 
     /// A server refuses local-only agents. The app's service goes on to the sign-in check.
-    /// The standalone host test covers Antigravity. Cursor requires the desktop's workbench feature.
+    /// The standalone host test covers Antigravity. Cursor and Grok require the desktop's workbench features.
     #[test]
     fn a_server_refuses_local_only_agents_and_the_apps_service_runs_them() {
         let local_only: Vec<SessionAgent> = SessionAgent::ALL
@@ -1081,6 +1088,10 @@ mod tests {
             .filter(|agent| nexus_workbench::harness::harness(*agent).session_features().local_only)
             .collect();
         assert!(local_only.contains(&SessionAgent::Antigravity));
+        // Grok exists only with the workbench's `grok` feature.
+        if let Some(grok) = SessionAgent::parse("grok") {
+            assert!(local_only.contains(&grok));
+        }
         for agent in local_only {
             for on_server in [true, false] {
                 let host = HeadlessHost::new(

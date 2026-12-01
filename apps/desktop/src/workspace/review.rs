@@ -64,6 +64,7 @@ pub(crate) fn agents() -> Vec<AgentInfo> {
                     id: id.into(),
                     name: name.into(),
                     resolved_id: resolved.map(str::to_string),
+                    fast: agent == SessionAgent::Codex,
                     efforts: vec![Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh],
                 })
                 .collect(),
@@ -123,6 +124,7 @@ impl Workspace {
             remotes: vec![],
             sessions: vec![CodeSession::of(thread)],
             machine: None,
+            added_at: now,
         }];
         workspace.code_overview_loaded = true;
         let (send, mut receive) = unbounded::<Value>();

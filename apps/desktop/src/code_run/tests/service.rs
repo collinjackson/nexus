@@ -131,11 +131,19 @@ fn stand_in(root: &Path, gateway: &str, scope: &str) -> LocalService {
         reviews: Some(root.join("rv")),
         idle_exit: Duration::from_secs(600),
         app_program: None,
+        // The test agents' `PATH` and stand-in `codex`, and no login shell: the service never reaches the person's
+        // own agents or shell profile (`test_agents.rs`).
         env: vec![
             ("HOME".into(), root.join("home").to_string_lossy().into_owned()),
+            ("PATH".into(), agent_env()["PATH"].clone()),
+            ("SHELL".into(), "/bin/sh".into()),
             (
                 "NEXUS_CLAUDE_BIN".into(),
                 built("NEXUS_FAKE_CLAUDE_BIN").to_string_lossy().into_owned(),
+            ),
+            (
+                "NEXUS_CODEX_BIN".into(),
+                test_agents::bin().join("codex").to_string_lossy().into_owned(),
             ),
             ("FAKE_CLAUDE_DIR".into(), memory.to_string_lossy().into_owned()),
             // Only capture the service's synthetic app grant. Other inherited secrets stay redacted.
@@ -512,6 +520,7 @@ fn outside_access_and_the_pull_request_watch_reach_the_services_sessions() {
 
     // Outside access: its tools list, show and message the service's session.
     let outside = crate::outside::GpuiOutside {
+        local_plans: nexus_workbench::provider::LocalProvidersOptIn::Disabled,
         api: runner.api.clone(),
         runtime: runtime(),
         org: Arc::new(|| "acme".into()),
@@ -841,6 +850,7 @@ fn the_services_agents_get_the_mcp_servers_from_settings() {
         url: url.map(String::from),
         secrets: secrets.iter().map(|secret| secret.to_string()).collect(),
         tool_timeout_sec: None,
+        plugin: None,
     };
     let servers = [
         server("db", true, Some("db-mcp"), None, &["DB_TOKEN"]),
@@ -1132,6 +1142,7 @@ fn the_apps_own_claude_gets_launcher_entries_and_the_launch_credential_answers_f
         url: None,
         secrets: vec![secret.into()],
         tool_timeout_sec: None,
+        plugin: None,
     };
     let settings = Settings {
         mcp_servers: vec![

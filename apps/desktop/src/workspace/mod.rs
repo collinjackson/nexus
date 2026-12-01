@@ -4,6 +4,7 @@
 //! The parts draw in their own files: [`sidebar`], [`transcript`] (the messages), [`composer`] (the prompt box
 //! and its model menu) and [`code_view`] (a Code session). This file holds the state they share and what changes it.
 
+mod account_chip;
 mod account_states;
 mod agent_setup;
 mod agents_tool;
@@ -14,6 +15,7 @@ mod approval_keys;
 mod archive;
 mod artifact_picker;
 mod assistant;
+mod assistant_conversations;
 mod assistant_errands;
 mod assistant_title;
 mod backdrop;
@@ -65,8 +67,10 @@ mod code_title;
 mod code_view;
 pub(crate) mod commands_detach;
 mod composer;
+mod composer_indent;
 mod crash_prompt;
 mod crew_line;
+mod cross_project;
 mod diff_comments;
 mod drafts;
 pub(crate) mod files_detach;
@@ -98,6 +102,7 @@ mod inbox_view;
 mod interrupt_bars;
 mod issues_connect;
 mod issues_view;
+mod language_picker;
 mod last_place;
 mod library_view;
 mod limit_line;
@@ -119,7 +124,9 @@ mod navigation;
 mod new_code;
 pub(crate) mod nexus_sign_in;
 mod no_key;
+pub(crate) use new_code::{local_plan_agent, mode_for_agent};
 mod notice_host;
+mod opencode_rows;
 mod org_menu;
 mod org_scope;
 #[cfg(test)]
@@ -127,6 +134,7 @@ mod org_scope_tests;
 mod outside_prompt;
 mod overlay;
 mod page_canvas;
+mod page_card;
 mod page_header;
 mod page_loading;
 mod page_panel;
@@ -142,6 +150,7 @@ mod project_list;
 mod project_match;
 mod project_menu;
 mod project_menu_github;
+mod project_trust_menu;
 mod prompt_history;
 mod pull_card;
 mod pull_stack;
@@ -175,6 +184,7 @@ mod live_fields_tests;
 mod local_mode;
 mod onboarding;
 mod queue_drag;
+mod queue_hold;
 const REQUIRES_SIGN_IN: &str = "Requires sign-in";
 mod revoked_notice;
 mod session_drag;
@@ -187,6 +197,7 @@ mod session_order;
 mod session_peek;
 mod session_peek_background;
 mod session_peek_pull;
+mod session_peek_wake;
 mod session_share;
 mod session_snooze_drops;
 mod session_start;
@@ -194,6 +205,7 @@ mod session_tree;
 mod sessions_list;
 mod settings_access;
 mod settings_registry;
+mod settings_results;
 mod settings_search;
 mod settings_shell;
 mod settings_view;
@@ -201,8 +213,10 @@ mod setup_row;
 mod shell;
 mod shortcuts_page;
 mod side_chat;
+mod side_chat_status;
 mod side_pane;
 mod sidebar;
+mod sidebar_awake;
 mod sidebar_budget;
 mod sidebar_edge_cue;
 mod sidebar_filter;
@@ -237,6 +251,7 @@ pub(crate) use write_it::write_button;
 mod usage;
 mod usage_meter;
 mod usage_prompt;
+mod watched_row;
 mod web_sources;
 mod working_times;
 
@@ -281,7 +296,7 @@ actions!(workspace, [GoBack, GoForward]);
 // Settings › Preferences from anywhere in the window: Ctrl+, (⌘, on macOS).
 actions!(workspace, [OpenSettings]);
 // The Assistant from anywhere in the window (Cmd+J, or Ctrl+J), as its sidebar row's hint shows.
-actions!(workspace, [OpenAssistant]);
+actions!(workspace, [OpenAssistant, AskAboutNexus]);
 // A new errand from anywhere in the window (Cmd+Shift+J, or Ctrl+Shift+J): Errands with its New errand box.
 actions!(workspace, [NewErrand]);
 /// ⌃⌘O: the account switcher.
@@ -585,6 +600,8 @@ pub struct Workspace {
     archived_fold_motion: folder_motion::Transition,
     archived_chats: Option<Result<Vec<SessionSummary>, String>>,
     archived_code: Vec<crate::code::CodeSession>,
+    /// This computer's archived projects, each with Unarchive in the "Archived" group.
+    archived_projects: Vec<crate::code::ArchivedProject>,
     renaming: Option<session_menu::Renaming>,
     /// The open Fork page's points (`fork_points.rs`).
     fork_points: Option<fork_points::ForkPoints>,
@@ -698,6 +715,8 @@ pub struct Workspace {
     model_older: bool,
     model_cursor: usize,
     model_cursor_on_open: bool,
+    /// The model panel row whose Who pays select is open; `None` when it is closed.
+    who_pays_open: Option<new_code::LaunchRow>,
     model_visible_rows: Vec<String>,
     model_scroll: ScrollHandle,
     /// The search palette's state ([`search`]).
@@ -1025,10 +1044,14 @@ impl Workspace {
             }
         });
         let working_tick = cx.spawn(async move |this, cx| {
+            // The sidebar's Keep awake card follows the worker: redraw when what holds the computer changed.
+            let mut awake_seen = crate::keep_awake::version();
             loop {
                 cx.background_executor()
                     .timer(crate::wakeups::pace(code_view::WORKING_TICK, cx))
                     .await;
+                let awake = crate::keep_awake::version();
+                let awake_changed = std::mem::replace(&mut awake_seen, awake) != awake;
                 let ticked = this.update(cx, |this, cx| {
                     if this.connection_open() {
                         return;
@@ -1043,6 +1066,8 @@ impl Workspace {
                                     || crate::plan_book::changes() != this.plan_book_seen
                             }))
                         || this.crew_clock_shown()
+                        || this.cache_clock_ticking()
+                        || awake_changed
                     {
                         cx.notify();
                     }
@@ -1243,6 +1268,7 @@ impl Workspace {
             archived_fold_motion: folder_motion::Transition::settled(0.),
             archived_chats: None,
             archived_code: Vec::new(),
+            archived_projects: Vec::new(),
             renaming: None,
             fork_points: None,
             forking: None,
@@ -1315,6 +1341,7 @@ impl Workspace {
             model_older: false,
             model_cursor: 0,
             model_cursor_on_open: false,
+            who_pays_open: None,
             model_visible_rows: Vec::new(),
             model_scroll: ScrollHandle::new(),
             sidebar_filter,
@@ -1406,6 +1433,7 @@ impl Workspace {
             },
             onboarding: onboarding::Onboarding::new(cx),
         };
+        workspace.side.side_chat_arc = Some(cx.new(|_| side_chat_status::TurningMark));
         if remembered_local
             && matches!(workspace.auth, Auth::Restoring)
             && workspace.gateway.saved_sign_in() == Some(false)
@@ -2035,7 +2063,10 @@ impl Workspace {
                     self.composer_note = Some(note);
                 }
             }
-            Event::Library(lists) => self.library_loaded(lists),
+            Event::Library(lists) => {
+                self.library_loaded(lists);
+                self.share_pending_card(window, cx);
+            }
             Event::ChatText(Ok(chat)) => self.open_chat_text(chat, cx),
             Event::ChatText(Err(error)) => {
                 self.library_opening = None;
@@ -2288,8 +2319,11 @@ impl Workspace {
 
     /// The Nexus app's settings were saved here: the Code sessions this build runs use the new folders and prefix.
     fn settings_saved(&mut self, settings: &nexus_desktop_core::settings::Settings) {
-        crate::keep_awake::configure(settings.keep_awake.unwrap_or(true));
-        self.agent = nexus_desktop_core::agent::configured(settings.agents_api_url.as_deref());
+        crate::keep_awake::configure(settings);
+        self.agent = nexus_desktop_core::agent::configured(
+            settings.agents_api_url.as_deref(),
+            &crate::gateway::app_gateway_url(),
+        );
         if let Some(account) = self.account_gateway() {
             account.sync_machines(&self.machine_source, settings);
         } else if self.is_local() {
@@ -2591,11 +2625,14 @@ impl Workspace {
                 }
             }
             let local = local.or_else(|| reopened.as_ref().map(CodeStore::reader));
-            let (projects, archived) = match local {
-                Some(reader) => reader.overview(),
+            let (projects, archived, archived_projects) = match local {
+                Some(reader) => {
+                    let (projects, archived) = reader.overview();
+                    (projects, archived, reader.archived_projects())
+                }
                 None => match opening_error {
-                    Some(error) => (Err(error), Ok(Vec::new())),
-                    None => (Ok(Vec::new()), Ok(Vec::new())),
+                    Some(error) => (Err(error), Ok(Vec::new()), Ok(Vec::new())),
+                    None => (Ok(Vec::new()), Ok(Vec::new()), Ok(Vec::new())),
                 },
             };
             let (mut projects, local_error) =
@@ -2609,10 +2646,10 @@ impl Workspace {
                 archived.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
                 archived
             });
-            (projects, archived, local_error, reopened)
+            (projects, archived, archived_projects, local_error, reopened)
         });
         self.code_refresh = Some(cx.spawn(async move |this, cx| {
-            let (projects, archived, local_error, reopened) = read.await;
+            let (projects, archived, archived_projects, local_error, reopened) = read.await;
             let _ = this.update(cx, |this, cx| {
                 if this.code_scope != scope {
                     return;
@@ -2631,6 +2668,9 @@ impl Workspace {
                 }
                 if let Ok(archived) = archived {
                     this.archived_code = archived;
+                }
+                if let Ok(archived_projects) = archived_projects {
+                    this.archived_projects = archived_projects;
                 }
                 // A deleted row's slot goes once the lists no longer have its session: it has folded already.
                 let listed: HashSet<String> = this
@@ -3334,6 +3374,10 @@ impl Workspace {
         if !self.navigation_allowed() || (self.chat_execution.is_some() && !self.chat_binding_current(cx)) {
             return;
         }
+        // In a sub-agent's view, Stop is that agent's.
+        if self.stop_focused_agent(cx) {
+            return;
+        }
         if let View::Code(view) = &self.view
             && self.code_running()
             && let Some(runs) = self.runs(&view.id)
@@ -3630,7 +3674,8 @@ impl Workspace {
         self.open_agent(None, window, cx);
     }
 
-    /// Cmd+Shift+J (Ctrl+Shift+J): a new errand. Over typed text in the palette, the box holds that text.
+    /// Cmd+Shift+J (Ctrl+Shift+J): a new errand. Over typed text in the palette, the box holds that text. Over the
+    /// Assistant's thread, a new conversation.
     /// ⌃⌘O (Ctrl+Alt+O): open the account switcher, or close it, as the sidebar's header does.
     fn on_switch_account(&mut self, _: &SwitchAccount, _: &mut Window, cx: &mut Context<Self>) {
         if self.panel || !matches!(self.auth, Auth::SignedIn) {
@@ -3643,6 +3688,11 @@ impl Workspace {
     fn on_new_errand(&mut self, _: &NewErrand, window: &mut Window, cx: &mut Context<Self>) {
         if !self.assistant_available() {
             cx.propagate();
+            return;
+        }
+        // Over the thread, the key starts a new conversation. Over the palette or anywhere else, a new errand.
+        if matches!(self.view, View::Page(crate::pages::PageId::Agent)) && self.overlay.palette().is_none() {
+            self.new_assistant_conversation(window, cx);
             return;
         }
         let mut text = String::new();
@@ -3684,6 +3734,9 @@ impl Workspace {
             return;
         }
         if self.artifact_picker_key(keystroke, window, cx) {
+            return;
+        }
+        if self.language_menu_key(keystroke, window, cx) {
             return;
         }
         if self.missing_dialog_key(keystroke, window, cx) {
@@ -4133,8 +4186,8 @@ impl Workspace {
             .when(show_navigation, |head| {
                 head.child(
                     bar_button("toggle-sidebar", Lucide::PanelLeft, palette)
-                        .tooltip(|window, cx| {
-                            Tooltip::new("Toggle sidebar")
+                        .tooltip(move |window, cx| {
+                            Tooltip::new(if open { "Hide sidebar" } else { "Show sidebar" })
                                 .action(&ToggleSidebar, None)
                                 .build(window, cx)
                         })
@@ -4233,6 +4286,10 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_model_rows();
+        // The transcript's pane is cached: a focus set while drawing draws it again on the next frame.
+        if self.sync_agent_focus() {
+            cx.notify();
+        }
         let _span = crate::watchdog::span("Workspace::render");
         self.sync_team_presence(window, cx);
         self.sync_chat_skills(cx);
@@ -4307,8 +4364,7 @@ impl Render for Workspace {
         }
         // Files dragged out of the window, or dropped: the composer's drop outline goes.
         if self.file_drag && !cx.has_active_drag() {
-            self.file_drag = false;
-            cx.notify();
+            self.show_file_drag(false, cx);
         }
         let focused = self.composer.focus_handle(cx).is_focused(window);
         self.composer_focused = focused;
@@ -4407,6 +4463,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &GoForward, window, cx| this.go(1, window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings_from_keys(window, cx)))
             .on_action(cx.listener(Self::on_open_assistant))
+            .on_action(cx.listener(Self::on_ask_about_nexus))
             .on_action(cx.listener(Self::on_switch_account))
             .on_action(cx.listener(Self::on_new_errand))
             // The mouse's back and forward buttons (X11's buttons 8 and 9, Wayland's BTN_SIDE and BTN_EXTRA), as in a
@@ -4422,15 +4479,12 @@ impl Render for Workspace {
             // Files dragged from a file manager: anywhere on the window, they attach to the composer on screen, as
             // in the Nexus app. A terminal takes a drop on itself first and types the paths.
             .on_drag_move(cx.listener(|this, _: &DragMoveEvent<ExternalPaths>, _, cx| {
-                let shown = this.composer_shown();
-                if this.file_drag != shown {
-                    this.file_drag = shown;
-                    cx.notify();
-                }
+                let shown = this.composer_shown() || this.side_chat_takes_drop();
+                this.show_file_drag(shown, cx);
             }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                this.file_drag = false;
-                if this.side.side_chat_visible
+                this.show_file_drag(false, cx);
+                if this.side_chat_takes_drop()
                     && let Some(chat) = this.open_side_chat()
                 {
                     chat.update(cx, |chat, cx| chat.attach_paths(paths.paths().to_vec(), cx));
@@ -4867,5 +4921,8 @@ mod tests {
 
 /// Whether this app has an agent API to ask, from the saved settings and `NEXUS_AGENTS_API_URL`.
 fn agent_configured() -> bool {
-    nexus_desktop_core::agent::configured(crate::desktop_settings::load().agents_api_url.as_deref())
+    nexus_desktop_core::agent::configured(
+        crate::desktop_settings::load().agents_api_url.as_deref(),
+        &crate::gateway::app_gateway_url(),
+    )
 }

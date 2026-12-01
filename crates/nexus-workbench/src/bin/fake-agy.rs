@@ -7,7 +7,7 @@
 //! `FAKE_AGY_REFUSE_AUTO` set, it lists `auto` and still refuses it, as agy 1.5.10 also did there. Each mode it takes is
 //! a line of `FAKE_AGY_DIR/modes`, each start's arguments a JSON line of `FAKE_AGY_DIR/args`, and each conversation
 //! it loads a line of `FAKE_AGY_DIR/loads`, and each start's `OPENCODE_DISABLE_PROJECT_CONFIG` a line of
-//! `FAKE_AGY_DIR/project_config_off`. With `FAKE_AGY_SIGNED_OUT` set, it answers `session/new`, `session/load`
+//! `FAKE_AGY_DIR/project_config_off`, and its `OPENCODE_CONFIG_CONTENT` a line of `FAKE_AGY_DIR/opencode_config`. With `FAKE_AGY_SIGNED_OUT` set, it answers `session/new`, `session/load`
 //! and `authenticate` with ACP's auth-required error, as agy does with no Google sign-in.
 
 use std::io::{BufRead, Write};
@@ -18,10 +18,21 @@ use serde_json::{Value, json};
 const ASK: &str = "agy-ask";
 
 fn main() {
+    if let Ok(path) = std::env::var("FAKE_LAUNCH_RECORD") {
+        let session_id = std::env::var("NEXUS_SESSION_ID").ok();
+        let staged = format!("{path}.tmp");
+        std::fs::write(&staged, json!({"env": {"NEXUS_SESSION_ID": session_id}}).to_string())
+            .expect("write launch record");
+        std::fs::rename(staged, path).expect("save launch record");
+    }
+    let grok_dir = std::env::var("FAKE_GROK_DIR").ok();
+    let grok = grok_dir.is_some();
+    let ask_id = if grok { json!(0) } else { json!(ASK) };
     let cursor_dir = std::env::var("FAKE_CURSOR_DIR").ok();
     let cursor = cursor_dir.is_some();
     let folder = std::path::PathBuf::from(
-        cursor_dir
+        grok_dir
+            .or(cursor_dir)
             .or_else(|| std::env::var("FAKE_AGY_DIR").ok())
             .unwrap_or_else(|| ".".into()),
     );
@@ -34,11 +45,30 @@ fn main() {
         let _ = writeln!(file, "{line}");
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if grok {
+        assert!(std::env::var_os("XAI_API_KEY").is_none());
+        assert_eq!(std::env::var("GROK_DISABLE_API_KEY_AUTH").as_deref(), Ok("true"));
+        if args == ["inspect", "--json"] {
+            let config = folder.join("config.toml");
+            let layers: Vec<_> = config.is_file().then(|| json!({"path":config})).into_iter().collect();
+            println!(
+                "{}",
+                json!({"loginPolicy": {"apiKeyAuthDisabled": true}, "configSources": {"layers": layers}})
+            );
+            return;
+        }
+        assert_eq!(args, ["agent", "--no-leader", "stdio"]);
+    }
     append("args", &json!(args).to_string());
     // OpenCode's limit on the project's own config (`claude_trust.rs`): its value, or an empty line when unset.
     append(
         "project_config_off",
         &std::env::var("OPENCODE_DISABLE_PROJECT_CONFIG").unwrap_or_default(),
+    );
+    // The config OpenCode reads over the person's own (harness/opencode.rs `with_mode`), or an empty line when unset.
+    append(
+        "opencode_config",
+        &std::env::var("OPENCODE_CONFIG_CONTENT").unwrap_or_default(),
     );
     let auto = std::env::var_os("FAKE_AGY_NO_AUTO").is_none();
     let takes_auto = auto && std::env::var_os("FAKE_AGY_REFUSE_AUTO").is_none();
@@ -50,7 +80,25 @@ fn main() {
     if cursor {
         modes = vec!["agent", "plan", "ask"];
     }
-    let opens_in = modes[0];
+    if grok {
+        modes = vec!["ask", "plan"];
+    }
+    // As OpenCode 2.3: its primary agents are its modes, it opens on the config's `default_agent`, and it reports the
+    // mode only as its `mode` option.
+    let opencode: Option<Value> = std::env::var("OPENCODE_CONFIG_CONTENT")
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok());
+    if opencode.is_some() {
+        modes = vec!["build", "plan", "ask"];
+    }
+    let opens_in = opencode
+        .as_ref()
+        .and_then(|config| config["default_agent"].as_str())
+        .and_then(|agent| modes.iter().copied().find(|mode| *mode == agent))
+        .unwrap_or(modes[0]);
+    if opencode.is_some() && opens_in != modes[0] {
+        append("modes", opens_in);
+    }
     let mut out = std::io::stdout();
     let mut say = |value: Value| {
         let _ = writeln!(out, "{value}");
@@ -77,6 +125,18 @@ fn main() {
             }
         };
         match message.get("method").and_then(Value::as_str) {
+            Some("initialize") if grok => {
+                let mut methods = vec![json!({"id": "grok.com"})];
+                if std::env::var_os("FAKE_GROK_CACHED_LOGIN").is_some() {
+                    methods.insert(0, json!({"id":"cached_token"}));
+                }
+                if std::env::var_os("FAKE_GROK_KEY").is_some() {
+                    methods.push(json!({"id": "xai.api_key"}));
+                }
+                say(answer(
+                    json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}, "authMethods": methods}),
+                ));
+            }
             Some("initialize") => say(answer(
                 json!({ "protocolVersion": 1, "agentInfo": { "name": "fake agy", "version": "0.0.0-fake" } }),
             )),
@@ -88,23 +148,35 @@ fn main() {
                 if method == "session/load" {
                     append("loads", session);
                 }
+                if grok {
+                    say(answer(
+                        json!({"sessionId": session, "configOptions": [{"id":"model","type":"select","currentValue":"grok-build"}]}),
+                    ));
+                    continue;
+                }
                 let available: Vec<Value> = modes.iter().map(|mode| json!({ "id": mode, "name": mode })).collect();
                 let options: Vec<Value> = modes
                     .iter()
                     .map(|mode| json!({ "value": mode, "name": mode }))
                     .collect();
-                say(answer(json!({
+                let mut opened = json!({
                     "sessionId": session,
                     "modes": { "currentModeId": opens_in, "availableModes": available },
                     "configOptions": [
                         { "id": "model", "type": "select", "currentValue": "fake-gemini", "options": [{ "value": "fake-gemini" }] },
                         { "id": "mode", "type": "select", "currentValue": opens_in, "options": options },
                     ],
-                })));
+                });
+                if opencode.is_some()
+                    && let Some(fields) = opened.as_object_mut()
+                {
+                    fields.remove("modes");
+                }
+                say(answer(opened));
             }
             Some("session/set_mode") => {
                 let mode = params["modeId"].as_str().unwrap_or_default();
-                if cursor && mode == "plan" && std::env::var_os("FAKE_CURSOR_REFUSE_PLAN").is_some() {
+                if (cursor || grok) && mode == "plan" && std::env::var_os("FAKE_CURSOR_REFUSE_PLAN").is_some() {
                     say(
                         json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32602, "message": "Plan refused by stand-in" } }),
                     );
@@ -118,7 +190,7 @@ fn main() {
             }
             Some("session/set_config_option") => say(answer(json!({}))),
             Some("session/prompt") => {
-                if cursor {
+                if cursor || grok {
                     append("prompts", &params["prompt"].to_string());
                 }
                 let text = params["prompt"]
@@ -129,11 +201,15 @@ fn main() {
                     .to_string();
                 if text.split_whitespace().any(|word| word == "run") {
                     let call = json!({ "toolCallId": "call-ls", "kind": "execute", "title": "ls", "status": "pending", "rawInput": { "command": "ls" } });
+                    let options = if grok {
+                        json!([{"optionId":"always-allow","kind":"allow_always"}, {"optionId":"allow-once","kind":"allow_once"},
+                            {"optionId":"reject-once","kind":"reject_once"}, {"optionId":"reject-always","kind":"reject_always"}])
+                    } else {
+                        json!([{"optionId":"allow","kind":"allow_once"}, {"optionId":"reject","kind":"reject_once"}])
+                    };
                     say(
-                        json!({ "jsonrpc": "2.0", "id": ASK, "method": "session/request_permission", "params": {
-                            "toolCall": call,
-                            "options": [{ "optionId": "allow", "kind": "allow_once" }, { "optionId": "reject", "kind": "reject_once" }],
-                        }}),
+                        json!({"jsonrpc":"2.0","id":ask_id,"method":"session/request_permission",
+                        "params":{"sessionId":params["sessionId"],"toolCall":call,"options":options}}),
                     );
                     waiting = Some((id, text));
                 } else {
@@ -145,7 +221,14 @@ fn main() {
             }
             Some("session/cancel") => {
                 if let Some((prompt, text)) = waiting.take() {
-                    say(end(&prompt, &text, "cancelled"));
+                    if grok {
+                        append("cancels", "session/cancel");
+                        say(
+                            json!({"jsonrpc":"2.0","id":prompt,"result":{"stopReason":"cancelled","_meta":{"cancellationCategory":"MidTurnAbort"}}}),
+                        );
+                    } else {
+                        say(end(&prompt, &text, "cancelled"));
+                    }
                 }
             }
             Some(_) if !id.is_null() => {
@@ -153,11 +236,22 @@ fn main() {
             }
             Some(_) => {}
             // The person's answer to the approval.
-            None if id == ASK => {
+            None if id == ask_id => {
                 let Some((prompt, text)) = waiting.take() else {
                     continue;
                 };
-                let allowed = message.pointer("/result/outcome/optionId") == Some(&json!("allow"));
+                let selected = message.pointer("/result/outcome/optionId").and_then(Value::as_str);
+                if grok {
+                    append("decisions", &message.to_string());
+                    if selected == Some("reject-once") {
+                        say(
+                            json!({"jsonrpc":"2.0","id":prompt,"result":{"stopReason":"cancelled","_meta":{"cancellationCategory":"PermissionRejected"}}}),
+                        );
+                        continue;
+                    }
+                    assert_eq!(selected, Some("allow-once"));
+                }
+                let allowed = matches!(selected, Some("allow" | "allow-once"));
                 let status = if allowed { "completed" } else { "failed" };
                 say(update(
                     json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call-ls", "status": status, "rawOutput": "notes.txt" }),

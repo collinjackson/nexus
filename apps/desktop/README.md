@@ -43,7 +43,10 @@ The shared crates are in `crates/`, members of this Cargo workspace: `nexus-work
 - Switch between Claude Code and Codex from a Code session's model picker.
   Confirm which provider receives the original request and recent messages, and who pays for the new agent.
   The old agent and its sub-agents stop. The next message continues in the same thread and worktree.
-  History stays in Nexus. Private reasoning, tool output, and earlier image attachments do not enter the text handoff.
+  History stays in Nexus. The text handoff carries shell commands with the end of their output, and changed files.
+  Private reasoning, what the agents read, other tool output, and earlier image attachments stay out.
+  Switching back to an agent the session used continues that agent's own conversation, told only what it missed.
+  It starts fresh instead after a payer change, a revert of turns it saw, or a move to a new worktree.
   Independently started ChatGPT app runs do not publish their live activity into this session.
 - The session's three-dot menu opens Fork: "Fork from which point?" lists each recorded turn, the latest first.
   The latest turn can also go to another signed-in local subscription, which carries recent conversation text into a
@@ -225,6 +228,10 @@ Point it at another Gateway with `NEXUS_URL`, as the CLI does:
 NEXUS_URL=http://localhost:8080 cargo +1.97 run --locked --release
 ```
 
+The app logs to stderr. By default it prints warnings and one line for each step of its start: the Gateway, the
+sign-in, the window and its first frame. `NEXUS_LOG` sets the level with the Gateway's filter syntax, such as
+`NEXUS_LOG=debug` or `NEXUS_LOG=warn,nexus_desktop_gpui=debug`. Without it, the app reads `RUST_LOG`.
+
 ### Connect a phone
 
 Phone connection requires encrypted session sync.
@@ -296,7 +303,7 @@ pwsh packaging/package.ps1  # Windows (x86_64)
 The scripts build with the `dist` profile in `Cargo.toml`: thin LTO and no symbols.
 It builds slower than `release`, so build it only to ship.
 Set `NO_BUILD=1` to package the `dist` binaries you already built.
-The package lands in `target/package/`:
+The package lands in the workspace's `target/package/` at the repository root:
 
 - Linux: a `.tar.xz` folder. CEF's files sit beside the binary, which finds them through its `$ORIGIN` rpath.
   Run `install.sh` in the folder to add the app to the launcher.
@@ -333,7 +340,7 @@ The channels are stable (`desktop/stable/`), internal (`desktop/internal/`, Nexu
 (`desktop-oss/beta/`, the `-beta.<N>` releases of this repository). A build stays on its own channel: the beta is
 signed with its own key and a stable or internal build refuses a beta version. To try the beta from a stable or internal
 install, install a beta by hand from this repository's
-[releases](https://github.com/nexus-xyz/nexus-apps/releases); it then updates from the beta feed. A beta whose update
+[releases](https://github.com/nexus-xyz/nexus/releases); it then updates from the beta feed. A beta whose update
 key is broken sends you to that page too, not to the stable download page.
 
 - Linux: the new `.tar.xz` folder is unpacked beside this one and takes its place. The launcher entry still works.
@@ -365,6 +372,7 @@ A fork must also change `Channel::feed` in `crates/nexus-desktop-updates/src/lib
 ## How it is built
 
 - `src/main.rs`: the app, the key bindings and the window.
+- `src/logging.rs`: the log lines on stderr, at the level `NEXUS_LOG` sets.
 - `src/helper.rs`: Chromium's helper processes on macOS, a separate small binary.
 - `src/single_instance.rs`: one running copy. A second launch hands its arguments to the first and exits.
 - `src/workspace/mod.rs`: the window's state, what changes it, the title bar and the sign-in.
@@ -405,7 +413,7 @@ These choices describe the current implementation and its remaining tradeoffs.
   Longbridge's `gpui-kit` pins a matching set of GPUI snapshots (`gpui-pre` 0.3.11) and adds the components: text
   input, Markdown view, buttons and the title bar. Bump the pin on purpose, because any snapshot can change GPUI's
   API.
-- **Its own Cargo workspace.** The rs workspace never builds GPUI.
+- **Member of the root Cargo workspace.** The app builds in the repository's root workspace with the CLI and shared crates.
 - **The shared keychain entry.** An older Nexus install (0.10.x and before) and this app use the same sign-in.
 - **Colors copied by hand.** The palettes currently duplicate the brand tokens across CSS and Rust.
 - **Esc and Tab through a keystroke interceptor.** GPUI runs keybindings before key listeners, and the composer binds

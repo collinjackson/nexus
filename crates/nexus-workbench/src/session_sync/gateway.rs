@@ -20,14 +20,16 @@ use crate::Result;
 
 mod computer;
 mod control;
+#[cfg(test)]
+mod inbox_tests;
 mod org;
 mod team;
 mod team_policy;
 #[cfg(test)]
 mod trust_mode_tests;
 
-const UNREACHABLE: &str = "session sync: Nexus Gateway is unreachable";
-const NOT_A_PERSON: &str = "session sync: the credential is not a person's";
+pub(crate) const UNREACHABLE: &str = "session sync: Nexus Gateway is unreachable";
+pub(crate) const NOT_A_PERSON: &str = "session sync: the credential is not a person's";
 const POLICY_UNKNOWN: &str = "session sync: the organization's content policy is unknown";
 const NO_CONTENT_KEY: &str = "session sync: this policy takes no content key";
 const INVALID_ANSWER: &str = "session sync: Gateway's answer is not in the expected form";
@@ -509,6 +511,11 @@ impl Backend for GatewayBackend {
 
     fn control_commands(&self) -> BoxFuture<'_, Result<Vec<super::control::Command>>> {
         Box::pin(async move { self.read_control().await })
+    }
+
+    fn control_thread_commands(&self, thread: &str) -> BoxFuture<'_, Result<Vec<super::control::Command>>> {
+        let thread = thread.to_string();
+        Box::pin(async move { self.read_thread_control(&thread).await })
     }
 
     fn control_claim(&self, thread: &str, id: &str) -> BoxFuture<'_, Result<bool>> {

@@ -13,6 +13,8 @@ mod artifact_refs;
 mod assets;
 mod attachments;
 mod backend;
+mod canon_keys;
+mod canon_preview;
 mod catalog;
 mod channel;
 mod chat_bar;
@@ -54,6 +56,7 @@ mod links;
 mod live_fields;
 mod local_providers_opt_in;
 mod local_store;
+mod logging;
 mod machine_view;
 mod machines;
 mod managed;
@@ -123,8 +126,8 @@ mod zoom;
 use gpui_kit::*;
 
 use crate::workspace::{
-    FindChat, NewErrand, NewTerminal, OpenAssistant, OpenSettings, StashPrompt, SwitchAccount, ToggleChatBrowser,
-    ToggleSidebar,
+    AskAboutNexus, FindChat, NewErrand, NewTerminal, OpenAssistant, OpenSettings, StashPrompt, SwitchAccount,
+    ToggleChatBrowser, ToggleSidebar,
 };
 #[cfg(test)]
 use crate::workspace::{GoBack, GoForward, ToggleMaximizeWorkbench, ToggleSidePane, ToggleTerminal};
@@ -155,6 +158,11 @@ const GO_FORWARD: &str = if cfg!(target_os = "macos") {
 /// terminal keys: Cmd+` switches windows on macOS. The ones a person can change in Settings › Keyboard shortcuts come
 /// from `key_bindings.rs`, with the keys they set.
 fn key_bindings() -> Vec<KeyBinding> {
+    key_bindings_with(canon_keys::enabled())
+}
+
+/// [`key_bindings`], with the canon's new keys (`canon_keys.rs`) in or out.
+fn key_bindings_with(canon: bool) -> Vec<KeyBinding> {
     let mut bindings = vec![
         KeyBinding::new(shortcut!("q"), Quit, None),
         // Another app window, from any window or field.
@@ -195,6 +203,18 @@ fn key_bindings() -> Vec<KeyBinding> {
             Some("Workspace"),
         ),
     ];
+    if canon {
+        bindings.extend([
+            // ⌃⌘N is the canon's key (nav.yaml) for another window. Off a Mac, Ctrl+Alt is AltGr, so Ctrl+Shift+N is
+            // the one key.
+            #[cfg(target_os = "macos")]
+            KeyBinding::new("ctrl-cmd-n", windows::NewWindow, None),
+            // Ask about Nexus (the Assistant). Cmd+/ stays "Pick the model", the Nexus app's key (`key_bindings.rs`).
+            // Shift+/ is ? where a platform reports the shifted key.
+            KeyBinding::new(shortcut!("shift-/"), AskAboutNexus, Some("Workspace")),
+            KeyBinding::new(shortcut!("shift-?"), AskAboutNexus, Some("Workspace")),
+        ]);
+    }
     bindings.extend(key_bindings::bindings(&key_bindings::current()));
     bindings
 }
@@ -207,6 +227,8 @@ fn main() {
     }
     // `npm run measure`'s first mark, the process start (`measure.rs`).
     measure::start();
+    // Log lines on stderr at `NEXUS_LOG`'s level (`logging.rs`), in every process this binary runs.
+    logging::install();
     // Chromium's helper processes, the web host process, Code sessions' built-in MCP server and the launcher of an
     // Antigravity session's servers, the background service that keeps agents running (`service.rs`) and the work on
     // a screen recording (`--process-recording`, `--frames`, `record.rs`) are this binary too: they stop here.
@@ -226,6 +248,12 @@ fn main() {
     // First in the app's own process: the version the core reports, and a panic anywhere after is kept for the next
     // start's crash prompt (`crash.rs`).
     crash::install();
+    log::info!(
+        "Nexus {} starting on {} (pid {})",
+        env!("CARGO_PKG_VERSION"),
+        crash::platform(),
+        std::process::id()
+    );
     // One copy per person: a second launch hands its arguments to the first, which comes forward, and exits.
     // A copy the running one started in its place (`workspace/sign_in.rs`) waits for it to quit instead.
     let run = paths::cache_dir().join("run");
@@ -236,9 +264,12 @@ fn main() {
     };
     let instance = match launch {
         single_instance::Launch::First(instance) => Some(instance),
-        single_instance::Launch::HandedOff => return,
+        single_instance::Launch::HandedOff => {
+            log::info!("another copy is running: it takes this launch, and this one exits");
+            return;
+        }
         single_instance::Launch::Unchecked(why) => {
-            eprintln!("nexus-desktop-gpui: starting without the single-instance check: {why}");
+            log::warn!("starting without the single-instance check: {why}");
             None
         }
     };
@@ -269,6 +300,7 @@ fn main() {
     if !(nexus_desktop_core::prefs::menu_bar_only(&desktop_settings::load()) || prefs::autostarted()) {
         workspace::prewarm_backdrop(palette::Palette::expected_at_launch());
     }
+    log::debug!("start: the Gateway client");
     let (gateway, events) = gateway::Gateway::start();
     // Who is signed in, before the first window: it opens on the workspace or on sign-in, never on one then the other.
     gateway.preload(std::time::Duration::from_millis(1500));
@@ -277,12 +309,14 @@ fn main() {
     appearance::start();
     // The interface's language, before any text is drawn (`i18n.rs`).
     i18n::start();
+    log::debug!("start: GPUI");
     let mut app = gpui_kit::application().with_assets(assets::Assets);
     if let Some(http) = http::Http::new() {
         app = app.with_http_client(http);
     }
     app.run(move |cx: &mut App| {
         ui_thread::mark();
+        log::debug!("start: GPUI runs (+{} ms)", logging::since_start_ms());
         init_ui(cx);
         local_providers_opt_in::start(cx);
         pages::local_providers::start(cx);
@@ -331,6 +365,9 @@ fn main() {
             cx.set_activation_policy(ActivationPolicy::Accessory);
         }
         let open_now = commands.is_none() || window_at_launch;
+        if !open_now {
+            log::info!("no window at start (menu-bar only, or started at login): the tray opens one");
+        }
         windows::start(gateway, events, arrivals, commands, open_now, cx);
         // Development and checks: open the panel once launched, as the tray's Ask Nexus does.
         if std::env::var("NEXUS_DESKTOP_SHOW_PANEL").is_ok_and(|value| !value.is_empty()) {
@@ -391,6 +428,31 @@ fn show_notifications(mut notifications: futures::channel::mpsc::UnboundedReceiv
     });
 }
 
+/// The same native components, fonts, and text rendering in the app and its review window.
+fn init_ui(cx: &mut App) {
+    gpui_kit::init(cx);
+    // Grayscale text, as browsers draw it on Linux and macOS draws it today: GPUI's subpixel (ClearType-style) text
+    // fringes every glyph with red and blue, which reads as cheap next to the web, and is wrong over a frosted
+    // window anyway.
+    cx.set_text_rendering_mode(gpui_kit::TextRenderingMode::Grayscale);
+    // Nexus UI's text faces (brand v5), bundled so it does not depend on what the computer has.
+    let fonts = [
+        include_bytes!("../assets/fonts/DMSans-Regular.ttf").as_slice(),
+        include_bytes!("../assets/fonts/DMSans-Medium.ttf").as_slice(),
+        include_bytes!("../assets/fonts/DMSans-SemiBold.ttf").as_slice(),
+        include_bytes!("../assets/fonts/DMSans-Bold.ttf").as_slice(),
+        // Its code face, which the Code views and hints ask for by name.
+        include_bytes!("../assets/fonts/GeistMono-Regular.ttf").as_slice(),
+        include_bytes!("../assets/fonts/GeistMono-Medium.ttf").as_slice(),
+    ];
+    if let Err(error) = cx
+        .text_system()
+        .add_fonts(fonts.into_iter().map(std::borrow::Cow::Borrowed).collect())
+    {
+        log::warn!("fonts: {error}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use core::prelude::v1::test;
@@ -401,7 +463,7 @@ mod tests {
     /// of its own (its context is `Input`, under `Workspace`).
     #[test]
     fn workbench_keys_reach_the_workspace_from_the_composer() {
-        let keymap = Keymap::new(key_bindings());
+        let keymap = Keymap::new(key_bindings_with(false));
         let stack = [
             KeyContext::parse("Workspace").unwrap(),
             KeyContext::parse("Input").unwrap(),
@@ -427,6 +489,16 @@ mod tests {
             },
             &windows::NewWindow,
         );
+        // The canon's keys are off until the cutover: the default bindings leave them out.
+        assert!(action("ctrl-cmd-n").is_none());
+        assert!(
+            action(if cfg!(target_os = "macos") {
+                "cmd-shift-/"
+            } else {
+                "ctrl-shift-/"
+            })
+            .is_none()
+        );
         // Off a Mac, Ctrl+Alt is AltGr, so Ctrl+Alt+\\ leaves a text box alone, as the Nexus app's `forPlatform`.
         if cfg!(target_os = "macos") {
             is(shortcut_label::TOGGLE_SIDE_PANE, &ToggleSidePane);
@@ -436,6 +508,34 @@ mod tests {
         // The keys the Back and Forward hints show.
         is(GO_BACK, &GoBack);
         is(GO_FORWARD, &GoForward);
+    }
+
+    /// With the canon's keys on: Ask about Nexus, and a second key for a new window on a Mac. Cmd+/ stays the Nexus
+    /// app's "Pick the model".
+    #[test]
+    fn canon_keys_are_bound_when_on() {
+        let keymap = Keymap::new(key_bindings_with(true));
+        let stack = [KeyContext::parse("Workspace").unwrap()];
+        let is = |keys: &'static str, expected: &dyn Action| {
+            let (bindings, _) = keymap.bindings_for_input(&[Keystroke::parse(keys).unwrap()], &stack);
+            let found = bindings.first().unwrap_or_else(|| panic!("{keys} is not bound"));
+            assert!(
+                found.action().partial_eq(expected),
+                "{keys} runs {}",
+                found.action().name()
+            );
+        };
+        if cfg!(target_os = "macos") {
+            is("ctrl-cmd-n", &windows::NewWindow);
+        }
+        is(
+            if cfg!(target_os = "macos") {
+                "cmd-shift-/"
+            } else {
+                "ctrl-shift-/"
+            },
+            &AskAboutNexus,
+        );
     }
 
     /// The hinted Back and Forward keys run from anywhere in the window, not only from the composer.
@@ -495,30 +595,5 @@ mod tests {
                 .any(|line| line == format!("StartupWMClass={}", app_id::DEFAULT))
         );
         assert_eq!(env!("CARGO_BIN_NAME"), app_id::DEFAULT);
-    }
-}
-
-/// The same native components, fonts, and text rendering in the app and its review window.
-fn init_ui(cx: &mut App) {
-    gpui_kit::init(cx);
-    // Grayscale text, as browsers draw it on Linux and macOS draws it today: GPUI's subpixel (ClearType-style) text
-    // fringes every glyph with red and blue, which reads as cheap next to the web, and is wrong over a frosted
-    // window anyway.
-    cx.set_text_rendering_mode(gpui_kit::TextRenderingMode::Grayscale);
-    // Nexus UI's text faces (brand v5), bundled so it does not depend on what the computer has.
-    let fonts = [
-        include_bytes!("../assets/fonts/DMSans-Regular.ttf").as_slice(),
-        include_bytes!("../assets/fonts/DMSans-Medium.ttf").as_slice(),
-        include_bytes!("../assets/fonts/DMSans-SemiBold.ttf").as_slice(),
-        include_bytes!("../assets/fonts/DMSans-Bold.ttf").as_slice(),
-        // Its code face, which the Code views and hints ask for by name.
-        include_bytes!("../assets/fonts/GeistMono-Regular.ttf").as_slice(),
-        include_bytes!("../assets/fonts/GeistMono-Medium.ttf").as_slice(),
-    ];
-    if let Err(error) = cx
-        .text_system()
-        .add_fonts(fonts.into_iter().map(std::borrow::Cow::Borrowed).collect())
-    {
-        eprintln!("nexus-desktop-gpui: fonts: {error}");
     }
 }

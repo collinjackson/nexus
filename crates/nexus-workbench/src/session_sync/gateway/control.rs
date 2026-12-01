@@ -134,6 +134,30 @@ fn open_command(thread: &str, envelope: Envelope, trusted: &Trusted, device: &De
     })
 }
 
+fn query_value(value: &str) -> String {
+    url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
+}
+
+/// The commands of one answer that open. Gateway lists at most 20. Each command that does not open is left out: it is
+/// not from a trusted device of this person, not for this computer, or not in time.
+fn open_listed(answer: &Value, trusted: &Trusted, device: &DeviceKey) -> Result<Vec<Command>> {
+    let commands = answer.get("commands").and_then(Value::as_array).ok_or(INVALID_ANSWER)?;
+    if commands.len() > 20 {
+        return Err(INVALID_ANSWER.into());
+    }
+    Ok(commands
+        .iter()
+        .filter_map(|value| {
+            let envelope: Envelope = serde_json::from_value(value.clone()).ok()?;
+            let thread = envelope.thread_id.clone();
+            if thread_path(&thread).is_err() {
+                return None;
+            }
+            open_command(&thread, envelope, trusted, device, crate::now_ms()).ok()
+        })
+        .collect())
+}
+
 impl GatewayBackend {
     pub(super) async fn publish_control(&self, thread: &str, enabled: bool) -> Result<()> {
         thread_path(thread)?;
@@ -158,26 +182,37 @@ impl GatewayBackend {
 
     pub(super) async fn read_control(&self) -> Result<Vec<Command>> {
         let trusted = self.directory().await?;
+        self.read_inbox(&trusted).await
+    }
+
+    /// The device inbox: every thread's commands for this computer.
+    async fn read_inbox(&self, trusted: &Trusted) -> Result<Vec<Command>> {
         let answer = self
             .client
             .get(&format!("/v1/devices/{}/code-commands", trusted.me.id))
             .await
             .map_err(|error| refusal(&error))?;
-        let commands = answer.get("commands").and_then(Value::as_array).ok_or(INVALID_ANSWER)?;
-        if commands.len() > 20 {
-            return Err(INVALID_ANSWER.into());
+        open_listed(&answer, trusted, &self.device)
+    }
+
+    /// One thread's commands for this computer (`GET /v1/threads/{thread}/commands`). Other threads' commands cannot
+    /// fill this read. An older Gateway that answers 404 gets the device inbox, kept to `thread`.
+    pub(super) async fn read_thread_control(&self, thread: &str) -> Result<Vec<Command>> {
+        thread_path(thread)?;
+        let trusted = self.directory().await?;
+        let path = format!(
+            "/v1/threads/{thread}/commands?runnerDeviceId={}",
+            query_value(&trusted.me.id)
+        );
+        match self.client.get(&path).await {
+            Ok(answer) => open_listed(&answer, &trusted, &self.device),
+            Err(error) if not_found(&error) => {
+                let mut commands = self.read_inbox(&trusted).await?;
+                commands.retain(|command| command.thread_id == thread);
+                Ok(commands)
+            }
+            Err(error) => Err(refusal(&error)),
         }
-        Ok(commands
-            .iter()
-            .filter_map(|value| {
-                let envelope: Envelope = serde_json::from_value(value.clone()).ok()?;
-                let thread = envelope.thread_id.clone();
-                if thread_path(&thread).is_err() {
-                    return None;
-                }
-                open_command(&thread, envelope, &trusted, &self.device, crate::now_ms()).ok()
-            })
-            .collect())
     }
 
     pub(super) async fn claim_control(&self, thread: &str, id: &str) -> Result<bool> {
@@ -195,10 +230,8 @@ impl GatewayBackend {
             )
             .await
             .map_err(|error| refusal(&error))?;
-        answer
-            .get("claimed")
-            .and_then(Value::as_bool)
-            .ok_or_else(|| INVALID_ANSWER.into())
+        let claimed = answer.get("claimed").and_then(Value::as_bool).ok_or(INVALID_ANSWER)?;
+        Ok(claimed || held_by(&answer, &trusted.me.id))
     }
 
     pub(super) async fn finish_control(&self, thread: &str, id: &str, completed: bool) -> Result<()> {
@@ -265,6 +298,14 @@ impl GatewayBackend {
         }
         Ok(())
     }
+}
+
+/// Whether a claim answer of `claimed: false` names a command this computer already holds: claimed by `runner` with no
+/// result yet. That is this computer's own earlier claim, whose answer was lost. The local reservation still keeps it
+/// from running twice.
+fn held_by(answer: &Value, runner: &str) -> bool {
+    let command = &answer["command"];
+    command["state"] == "claimed" && command["runnerDeviceId"] == runner
 }
 
 /// The longest server-sent event the live command stream may hold.
@@ -336,6 +377,20 @@ mod tests {
         assert!(!queued_for(&event("request", "dev_me", "queued"), "dev_me"));
         assert!(!queued_for(": keep-alive\n\n", "dev_me"));
         assert!(!queued_for("event: command\ndata: not json\n\n", "dev_me"));
+    }
+
+    #[test]
+    fn a_lost_claim_answer_is_recognised_as_this_computers_own_claim() {
+        let answer = |state: &str, runner: &str| json!({"claimed":false,"command":{"threadId":"t","id":"c","runnerDeviceId":runner,"state":state}});
+        assert!(held_by(&answer("claimed", "dev_me"), "dev_me"));
+        assert!(
+            !held_by(&answer("claimed", "dev_other"), "dev_me"),
+            "another runner's claim"
+        );
+        for state in ["completed", "rejected", "cancelled", "expired", "queued"] {
+            assert!(!held_by(&answer(state, "dev_me"), "dev_me"), "{state}");
+        }
+        assert!(!held_by(&json!({"claimed":false}), "dev_me"));
     }
 
     #[test]
