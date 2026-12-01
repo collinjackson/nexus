@@ -526,7 +526,8 @@ impl Workspace {
             Action::Terminal => self.pick_tool(Tool::Terminal, window, cx),
             Action::Status => self.show_connection(window, cx),
             Action::Model if session => self.open_dock_menu(Menu::Model, window, cx),
-            Action::Effort | Action::Permissions if session => self.open_dock_menu(Menu::Effort, window, cx),
+            Action::Effort if session => self.open_dock_menu(Menu::Effort, window, cx),
+            Action::Permissions if session => self.open_dock_menu(Menu::Mode, window, cx),
             Action::Model => self.open_launch_menu(LaunchMenu::Model, window, cx),
             Action::Effort | Action::Permissions => self.open_launch_menu(LaunchMenu::Model, window, cx),
             Action::Mcp => self.open_settings(SettingsSection::Page(crate::pages::PageId::Mcp), window, cx),
@@ -1197,7 +1198,7 @@ mod tests {
                 for (command, menu) in [
                     ("model", Menu::Model),
                     ("effort", Menu::Effort),
-                    ("permissions", Menu::Effort),
+                    ("permissions", Menu::Mode),
                 ] {
                     workspace.open_overlay(Overlay::ModelMenu);
                     workspace.open_overlay(Overlay::LaunchMenu(LaunchMenu::Model));
