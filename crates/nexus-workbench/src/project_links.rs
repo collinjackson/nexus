@@ -181,17 +181,16 @@ mod tests {
             manual: true,
             ..link(project, "l1", at)
         };
-        replace_automatic(&db, "g1", &[manual("p1", 5), link("p2", "l2", 10)]).unwrap();
-        let links = read(&db, "g1").unwrap();
-        assert_eq!(links, vec![manual("p1", 5), link("p2", "l2", 10)]);
+        replace(&db, "g1", &[manual("p1", 5), link("p2", "l2", 10)]);
+        assert_eq!(links(&db, "g1"), vec![manual("p1", 5), link("p2", "l2", 10)]);
         // The same pick again keeps when it was made; the next refresh without it keeps it too.
-        replace_automatic(&db, "g1", &[manual("p1", 99)]).unwrap();
-        assert_eq!(read(&db, "g1").unwrap(), vec![manual("p1", 5)]);
+        replace(&db, "g1", &[manual("p1", 99)]);
+        assert_eq!(links(&db, "g1"), vec![manual("p1", 5)]);
         // Another pick for the folder moves it.
-        replace_automatic(&db, "g1", &[manual("p3", 20)]).unwrap();
-        assert_eq!(read(&db, "g1").unwrap(), vec![manual("p3", 20)]);
+        replace(&db, "g1", &[manual("p3", 20)]);
+        assert_eq!(links(&db, "g1"), vec![manual("p3", 20)]);
         // An automatic link for the folder's picked pair is dropped in its favour.
-        replace_automatic(&db, "g1", &[link("p3", "l1", 30)]).unwrap();
-        assert_eq!(read(&db, "g1").unwrap(), vec![manual("p3", 20)]);
+        replace(&db, "g1", &[link("p3", "l1", 30)]);
+        assert_eq!(links(&db, "g1"), vec![manual("p3", 20)]);
     }
 }
