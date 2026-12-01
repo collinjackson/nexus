@@ -314,34 +314,35 @@ impl Workspace {
             (Load::Ready(_), Phase::Review) if sheet.plan.movable() == 0 => self.render_import_empty(palette),
             (Load::Ready(_), _) => self.render_import_rows(palette, cx),
         };
-        let panel = v_flex()
-            .id("import-sheet-panel")
-            .child(title_row(
+        let content = [
+            title_row(
                 "import-sheet-close",
                 title,
                 !running,
                 palette,
                 cx.listener(|this, _, window, cx| this.close_import_sheet(window, cx)),
-            ))
-            .child(
-                div()
-                    .id("import-sheet-scroll")
-                    .overflow_y_scroll()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .px(px(24.))
-                    .pb(px(20.))
-                    .child(body),
             )
-            .child(self.render_import_footer(palette, cx));
+            .into_any_element(),
+            div()
+                .id("import-sheet-scroll")
+                .overflow_y_scroll()
+                .flex_1()
+                .min_h(px(0.))
+                .px(px(24.))
+                .pb(px(20.))
+                .child(body)
+                .into_any_element(),
+            self.render_import_footer(palette, cx),
+        ];
         Some(dialog_shell(
             "import-sheet",
+            "import-sheet-panel",
             600.,
             palette,
             reveal,
             window,
             cx.listener(|this, _, window, cx| this.close_import_sheet(window, cx)),
-            panel,
+            content,
         ))
     }
 

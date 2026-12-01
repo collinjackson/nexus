@@ -87,6 +87,53 @@ fn the_fade_counts_from_the_open_time_and_ends_solid() {
     assert_eq!(dialog_reveal(opened, opened + Duration::from_secs(60)), 1.);
 }
 
+/// The shell alone, on a window that may be see-through.
+struct Shell(crate::palette::Palette);
+
+impl gpui_kit::Render for Shell {
+    fn render(&mut self, window: &mut gpui_kit::Window, _: &mut gpui_kit::Context<Self>) -> impl gpui_kit::IntoElement {
+        use gpui_kit::prelude::*;
+        let content = gpui_kit::div()
+            .debug_selector(|| "shell-content".into())
+            .h(gpui_kit::px(120.));
+        gpui_kit::div().size_full().child(super::new_project_view::dialog_shell(
+            "shell",
+            "shell-panel",
+            520.,
+            self.0,
+            1.,
+            window,
+            |_, _, _| {},
+            [content.into_any_element()],
+        ))
+    }
+}
+
+#[gpui_kit::test]
+fn on_a_see_through_window_the_dialog_lies_on_glass_under_its_content(cx: &mut TestAppContext) {
+    use crate::frost::Transparency;
+    use crate::palette::Palette;
+    cx.update(gpui_kit::init);
+    for dark in [false, true] {
+        for level in [Transparency::Frost, Transparency::Glass] {
+            let (_, cx) = cx.add_window_view(|_, _| Shell(Palette::solid_for(dark).frosted(level)));
+            cx.run_until_parked();
+            let panel = cx.debug_bounds("shell").expect("the panel is drawn");
+            let glass = cx
+                .debug_bounds("floating-glass")
+                .expect("a see-through window frosts the panel");
+            assert_eq!(glass, panel, "{level:?}: the glass covers the whole panel");
+            assert!(cx.debug_bounds("shell-content").is_some(), "the content is drawn");
+        }
+        let (_, cx) = cx.add_window_view(|_, _| Shell(Palette::solid_for(dark)));
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("floating-glass").is_none(),
+            "an opaque window has a plain ground"
+        );
+    }
+}
+
 #[gpui_kit::test]
 fn the_dialog_opens_solid_and_centred_in_the_window(cx: &mut TestAppContext) {
     let (workspace, backend, cx) = fixture(cx);

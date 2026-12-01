@@ -59,20 +59,25 @@ pub(super) fn dialog_reveal(opened: std::time::Instant, now: std::time::Instant)
 }
 
 /// The overlay and the panel every dialog of this kind uses; `width` is 520 for New project, 600 for Import. Centred
-/// in the window. `reveal` (`dialog_reveal`) fades the overlay in and lifts the panel the last 8 px.
+/// in the window. `reveal` (`dialog_reveal`) fades the overlay in and lifts the panel the last 8 px. The shell makes
+/// the panel and lays its ground first, then `content`: on a see-through window the ground is frosted glass, a child
+/// that must paint under the rest, or it blurs and tints the dialog's own text.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn dialog_shell(
     id: &'static str,
+    panel_id: &'static str,
     width: f32,
     palette: Palette,
     reveal: f32,
     window: &mut Window,
     on_away: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-    panel: Stateful<Div>,
+    content: impl IntoIterator<Item = AnyElement>,
 ) -> AnyElement {
     if reveal < 1. {
         window.request_animation_frame();
     }
-    let panel = panel
+    let panel = v_flex()
+        .id(panel_id)
         .debug_selector(move || id.into())
         .occlude()
         .relative()
@@ -84,7 +89,8 @@ pub(super) fn dialog_shell(
         .shadow(palette.pop_shadow(palette.border))
         .text_size(px(13.5))
         .text_color(palette.foreground)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .children(content);
     deferred(
         div()
             .id(SharedString::from(format!("{id}-overlay")))
@@ -308,34 +314,35 @@ impl Workspace {
         } else {
             self.render_new_project_form(dialog, busy, palette, cx)
         };
-        let panel = v_flex()
-            .id("new-project-panel")
-            .child(title_row(
+        let content = [
+            title_row(
                 "new-project-close",
                 title,
                 !busy,
                 palette,
                 cx.listener(|this, _, window, cx| this.close_new_project(window, cx)),
-            ))
-            .child(
-                div()
-                    .id("new-project-scroll")
-                    .overflow_y_scroll()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .px(px(24.))
-                    .pb(px(20.))
-                    .child(body),
             )
-            .child(self.render_new_project_footer(palette, cx));
+            .into_any_element(),
+            div()
+                .id("new-project-scroll")
+                .overflow_y_scroll()
+                .flex_1()
+                .min_h(px(0.))
+                .px(px(24.))
+                .pb(px(20.))
+                .child(body)
+                .into_any_element(),
+            self.render_new_project_footer(palette, cx),
+        ];
         Some(dialog_shell(
             "new-project",
+            "new-project-panel",
             520.,
             palette,
             reveal,
             window,
             cx.listener(|this, _, window, cx| this.close_new_project(window, cx)),
-            panel,
+            content,
         ))
     }
 
