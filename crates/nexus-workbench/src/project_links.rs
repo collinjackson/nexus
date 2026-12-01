@@ -96,9 +96,17 @@ mod tests {
     use super::*;
 
     fn db() -> Connection {
-        let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(SCHEMA).unwrap();
+        let db = Connection::open_in_memory().expect("an in-memory database");
+        db.execute_batch(SCHEMA).expect("the links schema");
         db
+    }
+
+    fn replace(db: &Connection, gateway: &str, links: &[ProjectLink]) {
+        replace_automatic(db, gateway, links).expect("the links are replaced");
+    }
+
+    fn links(db: &Connection, gateway: &str) -> Vec<ProjectLink> {
+        read(db, gateway).expect("the links read")
     }
 
     fn link(project: &str, local: &str, at: i64) -> ProjectLink {
@@ -114,11 +122,11 @@ mod tests {
     #[test]
     fn automatic_links_are_replaced_per_gateway_and_keep_when_they_were_made() {
         let db = db();
-        replace_automatic(&db, "g1", &[link("p1", "l1", 10), link("p2", "l2", 10)]).unwrap();
-        replace_automatic(&db, "g2", &[link("p9", "l1", 10)]).unwrap();
-        replace_automatic(&db, "g1", &[link("p1", "l1", 99)]).unwrap();
-        assert_eq!(read(&db, "g1").unwrap(), vec![link("p1", "l1", 10)]);
-        assert_eq!(read(&db, "g2").unwrap(), vec![link("p9", "l1", 10)]);
+        replace(&db, "g1", &[link("p1", "l1", 10), link("p2", "l2", 10)]);
+        replace(&db, "g2", &[link("p9", "l1", 10)]);
+        replace(&db, "g1", &[link("p1", "l1", 99)]);
+        assert_eq!(links(&db, "g1"), vec![link("p1", "l1", 10)]);
+        assert_eq!(links(&db, "g2"), vec![link("p9", "l1", 10)]);
     }
 
     #[test]
@@ -128,12 +136,12 @@ mod tests {
             "insert into project_links values ('g1', 'p1', 'github.com/acme/web', 'l1', 1, 5)",
             [],
         )
-        .unwrap();
-        replace_automatic(&db, "g1", &[link("p1", "l1", 10), link("p2", "l2", 10)]).unwrap();
-        let links = read(&db, "g1").unwrap();
-        assert_eq!(links.len(), 2);
-        assert!(links[0].manual && links[0].linked_at == 5);
-        replace_automatic(&db, "g1", &[]).unwrap();
-        assert_eq!(read(&db, "g1").unwrap().len(), 1);
+        .expect("a manual link");
+        replace(&db, "g1", &[link("p1", "l1", 10), link("p2", "l2", 10)]);
+        let found = links(&db, "g1");
+        assert_eq!(found.len(), 2);
+        assert!(found[0].manual && found[0].linked_at == 5);
+        replace(&db, "g1", &[]);
+        assert_eq!(links(&db, "g1").len(), 1);
     }
 }
