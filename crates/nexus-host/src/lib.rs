@@ -179,6 +179,7 @@ pub async fn serve_as(
     let settings = subsession_settings(&mode, subsessions);
     let config = Config {
         orchestration: settings.limits,
+        watch_notice_limit: settings.watch_notice_limit,
         subsessions: settings.on,
         subsessions_first_start: settings.first_start,
         cross_agent_off: settings.cross_agent_off,
@@ -244,6 +245,7 @@ pub async fn serve_as(
     let mut features = workbench.features();
     if subsessions.is_some() {
         features.push(nexus_workbench::orchestra::LIMITS_FEATURE.into());
+        features.push(nexus_workbench::orchestra::WATCH_NOTICE_LIMIT_FEATURE.into());
     }
     if shells.is_some() {
         features.push(nexus_workbench::shell_pty::FEATURE.into());
@@ -562,6 +564,7 @@ mod tests {
             nexus_workbench::Limits::default()
         );
         let set = nexus_workbench::Subsessions {
+            watch_notice_limit: nexus_workbench::WatchNoticeLimit::UNLIMITED,
             limits: nexus_workbench::Limits {
                 max_starts: Some(3),
                 ..Default::default()
@@ -569,5 +572,9 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(subsession_settings(&local, Some(set)), set);
+        assert_eq!(
+            subsession_settings(&Mode::Server, Some(set)).watch_notice_limit.cap(),
+            Some(10)
+        );
     }
 }
