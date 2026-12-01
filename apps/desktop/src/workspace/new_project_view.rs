@@ -92,12 +92,13 @@ pub(super) fn dialog_shell(
     .into_any_element()
 }
 
-/// The dialog's title row: the title and Close.
+/// The dialog's title row: the title and Close, which alone takes `on_close` (off while it can't close).
 pub(super) fn title_row(
     id: &'static str,
     title: impl Into<SharedString>,
     closable: bool,
     palette: Palette,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let close = div()
         .id(id)
@@ -108,7 +109,10 @@ pub(super) fn title_row(
         .justify_center()
         .rounded(px(8.))
         .when(closable, |close| {
-            close.cursor_pointer().hover(|style| style.bg(palette.hover))
+            close
+                .cursor_pointer()
+                .hover(|style| style.bg(palette.hover))
+                .on_click(on_close)
         })
         .when(!closable, |close| close.opacity(0.4))
         .child(glyph(Lucide::X, palette.icon));
@@ -277,10 +281,13 @@ impl Workspace {
         };
         let panel = v_flex()
             .id("new-project-panel")
-            .child(
-                title_row("new-project-close", title, !busy, palette)
-                    .on_click(cx.listener(|this, _, window, cx| this.close_new_project(window, cx))),
-            )
+            .child(title_row(
+                "new-project-close",
+                title,
+                !busy,
+                palette,
+                cx.listener(|this, _, window, cx| this.close_new_project(window, cx)),
+            ))
             .child(
                 div()
                     .id("new-project-scroll")

@@ -269,10 +269,13 @@ impl Workspace {
         };
         let panel = v_flex()
             .id("import-sheet-panel")
-            .child(
-                title_row("import-sheet-close", title, !running, palette)
-                    .on_click(cx.listener(|this, _, window, cx| this.close_import_sheet(window, cx))),
-            )
+            .child(title_row(
+                "import-sheet-close",
+                title,
+                !running,
+                palette,
+                cx.listener(|this, _, window, cx| this.close_import_sheet(window, cx)),
+            ))
             .child(
                 div()
                     .id("import-sheet-scroll")
@@ -398,7 +401,10 @@ impl Workspace {
                             .when(choices.len() > 1, |pick| {
                                 pick.child(glyph(Lucide::ChevronsUpDown, palette.icon).size(px(12.)))
                             })
-                            .on_click(cx.listener(move |this, _, _, cx| this.cycle_import_pick(&local, cx)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.cycle_import_pick(&local, cx)
+                            }))
                             .into_any_element(),
                     )
                 }
@@ -420,9 +426,10 @@ impl Workspace {
                                     company,
                                     palette,
                                 )
-                                .on_click(
-                                    cx.listener(move |this, _, _, cx| this.set_import_owner(&a, Owner::Company, cx)),
-                                ),
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.set_import_owner(&a, Owner::Company, cx)
+                                })),
                             )
                             .child(
                                 small_segment(
@@ -431,9 +438,10 @@ impl Workspace {
                                     !company,
                                     palette,
                                 )
-                                .on_click(
-                                    cx.listener(move |this, _, _, cx| this.set_import_owner(&b, Owner::Personal, cx)),
-                                ),
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.set_import_owner(&b, Owner::Personal, cx)
+                                })),
                             )
                             .into_any_element(),
                     )
