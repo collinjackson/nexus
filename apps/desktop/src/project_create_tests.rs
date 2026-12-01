@@ -37,11 +37,14 @@ fn linked_repositories_give_the_gateway_s_key_by_github_id() {
         {"id": "bench:910002", "githubId": 910002, "fullName": "acme/web-e2e", "private": true},
         {"id": "bench:910001", "githubId": "910001", "fullName": "acme/web"},
         {"id": "x", "fullName": "acme/no-id"},
-        {"id": "bench:910001", "githubId": 910001, "fullName": "acme/web"}
+        {"id": "bench:910001", "githubId": 910001, "fullName": "acme/web"},
+        // The Gateway's own answer: no githubId, the row's id is `<installation>:<github id>`.
+        {"id": "bench:910005", "installationId": "bench", "private": true, "fullName": "acme/checkout"}
     ]}));
     assert_eq!(
         repos,
         vec![
+            repo(910005, "acme/checkout"),
             LinkedRepo {
                 key: "github:910001".into(),
                 full_name: "acme/web".into(),
@@ -70,8 +73,7 @@ fn people_and_teams_read_with_names_and_org_admins_marked() {
         (people[1].name.as_str(), people[1].org_admin),
         ("carol@acme.test", false)
     );
-    let teams =
-        parse_teams(&json!({"teams": [{"id": "t1", "slug": "platform", "name": "Platform", "memberCount": 2}]}));
+    let teams = parse_teams(&json!({"teams": [{"id": "t1", "slug": "platform", "name": "Platform", "members": 2}]}));
     assert_eq!(teams[0].subject, Subject::Team);
     assert_eq!(
         (teams[0].name.as_str(), teams[0].detail.as_str()),

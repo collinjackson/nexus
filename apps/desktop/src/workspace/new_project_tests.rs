@@ -23,7 +23,7 @@ fn people() -> serde_json::Value {
 }
 
 fn teams() -> serde_json::Value {
-    json!({"teams": [{"id": "t1", "slug": "platform", "name": "platform", "memberCount": 2}]})
+    json!({"teams": [{"id": "t1", "slug": "platform", "name": "platform", "members": 2}]})
 }
 
 /// Open the dialog and answer its three reads.

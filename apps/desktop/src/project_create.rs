@@ -35,10 +35,17 @@ pub fn parse_linked(value: &Value) -> Vec<LinkedRepo> {
         .map(|list| {
             list.iter()
                 .filter_map(|repo| {
-                    let id = match repo.get("githubId")? {
-                        Value::Number(number) => number.to_string(),
-                        Value::String(text) if !text.is_empty() => text.clone(),
-                        _ => return None,
+                    // GitHub's id: `githubId` when the answer has it, else the tail of the row's id
+                    // (`<installation>:<github id>`), as the Gateway's linked-repository rows are keyed.
+                    let id = match repo.get("githubId") {
+                        Some(Value::Number(number)) => number.to_string(),
+                        Some(Value::String(text)) if !text.is_empty() => text.clone(),
+                        _ => repo
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .and_then(|id| id.rsplit(':').next())
+                            .filter(|tail| !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()))?
+                            .to_string(),
                     };
                     Some(LinkedRepo {
                         key: format!("github:{id}"),
@@ -129,7 +136,9 @@ pub fn parse_teams(value: &Value) -> Vec<Candidate> {
                 .filter_map(|team| {
                     let id = team.get("id").and_then(Value::as_str)?.to_string();
                     let slug = team.get("slug").and_then(Value::as_str).unwrap_or(&id);
-                    let count = team.get("memberCount").and_then(Value::as_u64);
+                    let count = ["members", "memberCount"]
+                        .into_iter()
+                        .find_map(|field| team.get(field).and_then(Value::as_u64));
                     Some(Candidate {
                         subject: Subject::Team,
                         name: team.get("name").and_then(Value::as_str).unwrap_or(slug).to_string(),

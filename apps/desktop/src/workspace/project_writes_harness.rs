@@ -40,10 +40,10 @@ pub(super) fn seeded() -> Value {
 
 pub(super) fn linked() -> Value {
     json!({"repositories": [
-        {"id": "i:1", "githubId": 1, "fullName": "acme/web", "private": true},
-        {"id": "i:7", "githubId": 7, "fullName": "acme/checkout", "private": true},
-        {"id": "i:8", "githubId": 8, "fullName": "acme/notes", "private": false},
-        {"id": "i:9", "githubId": 9, "fullName": "acme/infra-secrets", "private": true}
+        {"id": "bench:1", "fullName": "acme/web", "private": true},
+        {"id": "bench:7", "fullName": "acme/checkout", "private": true},
+        {"id": "bench:8", "fullName": "acme/notes", "private": false},
+        {"id": "bench:9", "fullName": "acme/infra-secrets", "private": true}
     ]})
 }
 

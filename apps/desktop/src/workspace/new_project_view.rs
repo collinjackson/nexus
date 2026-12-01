@@ -256,6 +256,16 @@ fn pick_row(id: impl Into<ElementId>, palette: Palette) -> Stateful<Div> {
         .hover(|style| style.bg(palette.hover))
 }
 
+/// A name and a quiet word after it on the same line ("Alice Admin  you", "platform  2 people"); the name gives way.
+fn name_with(name: SharedString, after: Option<SharedString>, palette: Palette) -> Div {
+    h_flex()
+        .flex_1()
+        .min_w(px(0.))
+        .gap(px(6.))
+        .child(div().min_w(px(0.)).truncate().child(name))
+        .children(after.map(|after| quiet_text(after, palette)))
+}
+
 fn quiet_text(text: impl Into<SharedString>, palette: Palette) -> Div {
     div()
         .flex_none()
@@ -668,14 +678,7 @@ impl Workspace {
         let mut members = v_flex().child(
             pick_row("new-project-you", palette)
                 .child(avatar(&you, false, palette))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .truncate()
-                        .child(you)
-                        .child(quiet_text(" you", palette)),
-                )
+                .child(name_with(you.into(), Some("you".into()), palette))
                 .child(quiet_text("Admin", palette)),
         );
         for member in &dialog.members {
@@ -717,16 +720,11 @@ impl Workspace {
         let team = member.who.subject == crate::project_create::Subject::Team;
         let mut row = pick_row(SharedString::from(format!("new-project-member-{id}")), palette)
             .child(avatar(&member.who.name, team, palette))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .truncate()
-                    .child(member.who.name.clone())
-                    .when(team && !member.who.detail.is_empty(), |name| {
-                        name.child(quiet_text(format!(" {}", member.who.detail), palette))
-                    }),
-            );
+            .child(name_with(
+                member.who.name.clone().into(),
+                (team && !member.who.detail.is_empty()).then(|| member.who.detail.clone().into()),
+                palette,
+            ));
         if member.who.org_admin {
             let org = self.org_shown();
             row = row.child(quiet_text(format!("Admin of {org}"), palette));
@@ -992,6 +990,8 @@ impl Workspace {
                     .text_color(palette.faint)
                     .children(note.map(|(icon, text)| {
                         h_flex()
+                            .flex_1()
+                            .min_w(px(0.))
                             .gap(px(8.))
                             .items_start()
                             .child(div().pt(px(2.5)).child(glyph(icon, palette.icon).size(px(12.))))

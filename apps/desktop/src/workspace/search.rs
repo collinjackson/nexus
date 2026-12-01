@@ -607,6 +607,7 @@ impl Workspace {
             groups.push(ranked(WORKBENCH, "Workbench"));
             groups.push(scored(command_rows, &query));
             groups.push(scored(code_rows, &query));
+            groups.push(scored(self.new_project_rows(), &query));
         }
         if scope.is_none() {
             groups.push(scored(new_in, &query));
@@ -827,6 +828,27 @@ impl Workspace {
         }
     }
 
+    /// Gateway mode's New project, from any view; Local mode keeps its palette as it was. Offline it says why, and the
+    /// dialog it opens keeps Create off.
+    fn new_project_rows(&self) -> Vec<Row> {
+        if !self.projects_mode.mode().gateway() {
+            return Vec::new();
+        }
+        let sub = if self.projects_offline() {
+            "You're offline. New projects wait until Nexus reconnects.".to_string()
+        } else {
+            format!("Repos and people, in {}", self.org_shown())
+        };
+        vec![Row {
+            group: "Commands".into(),
+            icon: Lucide::FolderPlus,
+            title: "New project".into(),
+            sub: Some(sub.into()),
+            keys: None,
+            target: Target::NewProject,
+        }]
+    }
+
     /// The Code actions that are not the open session's: Pin project (the open session's, or the one New session
     /// picked), Add a project, and the slash commands' controls, as the Nexus app's palette has them.
     fn code_action_rows(&self, cx: &App) -> Vec<Row> {
@@ -870,21 +892,6 @@ impl Workspace {
                 title.into(),
                 Some(project.name.clone().into()),
                 Target::PinProject(project.id.clone(), !project.pinned),
-            ));
-        }
-        // Gateway mode's New project (Local mode keeps its palette as it was). Offline it says why, and the dialog
-        // it opens keeps Create off.
-        if self.projects_mode.mode().gateway() {
-            let sub = if self.projects_offline() {
-                "You're offline. New projects wait until Nexus reconnects.".to_string()
-            } else {
-                format!("Repos and people, in {}", self.org_shown())
-            };
-            rows.push(row(
-                Lucide::FolderPlus,
-                "New project".into(),
-                Some(sub.into()),
-                Target::NewProject,
             ));
         }
         rows.push(row(

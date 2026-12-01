@@ -349,7 +349,7 @@ impl Workspace {
             };
             let outcome: SharedString = match (run, &row.outcome) {
                 (Some(run), _) if matches!(run.state, StepState::Failed(_)) => match &run.state {
-                    StepState::Failed(why) => format!("Not done: {why}").into(),
+                    StepState::Failed(why) => format!("Not done. {why}").into(),
                     _ => unreachable!(),
                 },
                 (Some(run), Outcome::Link { .. }) if run.state == StepState::Done => format!(
@@ -645,6 +645,8 @@ impl Workspace {
                     .text_color(palette.faint)
                     .children(note.map(|(icon, text)| {
                         h_flex()
+                            .flex_1()
+                            .min_w(px(0.))
                             .gap(px(8.))
                             .items_start()
                             .child(div().pt(px(2.5)).child(glyph(icon, palette.icon).size(px(12.))))
