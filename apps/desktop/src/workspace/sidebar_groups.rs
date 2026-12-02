@@ -16,6 +16,7 @@ use super::gateway_groups::{GATEWAY_KEY, gateway_id};
 use super::new_project::{DialogEvent, NewProjectDialog};
 use super::project_import_run::{ImportEvent, ImportSheet};
 use super::project_import_view::{OnClick, gap_line, local_head, local_head_menu, offer_card};
+use super::sidebar::Sidebar;
 use super::sidebar::{ROW, ROW_TEXT, hint, note, small_button};
 use super::{SettingsSection, View, Workspace, glyph};
 use crate::code;
@@ -116,7 +117,7 @@ impl Workspace {
     /// Pin or unpin Gateway project `id` on this computer (`gateway_groups.rs`).
     pub(super) fn pin_gateway_project(&mut self, id: &str, pinned: bool, cx: &mut Context<Self>) {
         self.overlay.close_project_menu();
-        self.projects_mode.update(cx, |mode, _| mode.clear_errors());
+        self.org_scope.projects_mode.update(cx, |mode, _| mode.clear_errors());
         self.groups.groups.set_gateway_pin(id, pinned);
         self.save_groups();
         cx.notify();
@@ -126,7 +127,7 @@ impl Workspace {
     /// this computer" meanwhile. Show brings it back.
     pub(super) fn hide_gateway_project(&mut self, id: &str, hidden: bool, cx: &mut Context<Self>) {
         self.overlay.close_project_menu();
-        self.projects_mode.update(cx, |mode, _| mode.clear_errors());
+        self.org_scope.projects_mode.update(cx, |mode, _| mode.clear_errors());
         self.groups.groups.set_gateway_hidden(id, hidden);
         self.save_groups();
         cx.notify();
@@ -166,7 +167,7 @@ impl Workspace {
     /// the old one.
     pub(super) fn begin_project_rename(&mut self, lead: &str, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay.close_project_menu();
-        self.projects_mode.update(cx, |mode, _| mode.clear_errors());
+        self.org_scope.projects_mode.update(cx, |mode, _| mode.clear_errors());
         if self.projects_offline(cx) {
             return;
         }
@@ -178,7 +179,7 @@ impl Workspace {
         let subscription = cx.subscribe_in(&input, window, |this, state, event: &InputEvent, _, cx| match event {
             InputEvent::PressEnter { .. } => {
                 let name = state.read(cx).value().to_string();
-                if let Some(renaming) = this.project_renaming.take()
+                if let Some(renaming) = this.org_scope.project_ui.renaming.take()
                     && let Some(id) = super::gateway_groups::gateway_id(&renaming.id)
                 {
                     this.rename_gateway_project(id, name, cx);
@@ -186,13 +187,13 @@ impl Workspace {
                 cx.notify();
             }
             InputEvent::Blur => {
-                this.project_renaming = None;
+                this.org_scope.project_ui.renaming = None;
                 cx.notify();
             }
             _ => {}
         });
         input.update(cx, |state, cx| state.focus(window, cx));
-        self.project_renaming = Some(super::gateway_rows::ProjectRenaming {
+        self.org_scope.project_ui.renaming = Some(super::gateway_rows::ProjectRenaming {
             id: lead.to_string(),
             input,
             _subscription: subscription,
@@ -348,7 +349,7 @@ impl Workspace {
                                 }))
                                 .children(self.account_gateway().is_some().then(|| {
                                     // Gateway mode: the New project dialog, off while offline. Local mode: as before.
-                                    if !self.projects_mode.read(cx).mode().gateway() {
+                                    if !self.org_scope.projects_mode.read(cx).mode().gateway() {
                                         return item(
                                             "project-new",
                                             Lucide::FolderPlus,
@@ -410,7 +411,7 @@ impl Workspace {
     /// Local mode.
     pub(super) fn open_new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay.close_add_group_menu();
-        if !self.projects_mode.read(cx).mode().gateway() {
+        if !self.org_scope.projects_mode.read(cx).mode().gateway() {
             self.begin_new_project(false, window, cx);
             return;
         }
@@ -420,7 +421,11 @@ impl Workspace {
                 .map(|repos| repos.iter().map(|repo| repo.name.clone()).collect())
                 .map_err(Clone::clone)
         });
-        let (who, mode, gateway) = (self.project_who(), self.projects_mode.clone(), self.projects_gateway());
+        let (who, mode, gateway) = (
+            self.project_who(),
+            self.org_scope.projects_mode.clone(),
+            self.projects_gateway(),
+        );
         let dialog = cx.new(|cx| NewProjectDialog::new(who, seen, mode, gateway, window, cx));
         let subscription = cx.subscribe_in(&dialog, window, |this, _, event: &DialogEvent, window, cx| {
             match event {
@@ -445,9 +450,11 @@ impl Workspace {
     /// Show a made project: its group unfolds and is the one picked.
     pub(super) fn open_made_project(&mut self, id: &str, cx: &mut Context<Self>) {
         let lead = format!("{GATEWAY_KEY}{id}");
-        self.projects_mode
+        self.org_scope
+            .projects_mode
             .update(cx, |mode, _| mode.set_made(Some(lead.clone())));
-        self.fold_project(&lead, false, cx);
+        self.sidebar
+            .edit(cx, |sidebar, cx| sidebar.fold_project(&lead, false, cx));
         cx.notify();
     }
 
@@ -467,12 +474,16 @@ impl Workspace {
     /// Open Import's sheet (`project_import_run.rs`), in Gateway mode.
     pub(super) fn open_import_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay.close_local_head_menu();
-        let mode = self.projects_mode.read(cx);
+        let mode = self.org_scope.projects_mode.read(cx);
         let Some(scope) = mode.scope().filter(|_| mode.mode().gateway()).map(str::to_string) else {
             return;
         };
         let inputs = self.import_inputs(true, cx);
-        let (personal_org, mode, gateway) = (self.personal_org(), self.projects_mode.clone(), self.projects_gateway());
+        let (personal_org, mode, gateway) = (
+            self.personal_org(),
+            self.org_scope.projects_mode.clone(),
+            self.projects_gateway(),
+        );
         let sheet = cx.new(|cx| ImportSheet::new(scope.clone(), inputs, personal_org, mode, gateway, window, cx));
         let subscription = cx.subscribe(&sheet, move |this, _, event: &ImportEvent, cx| {
             match event {
@@ -500,7 +511,7 @@ impl Workspace {
     /// How many projects here the one-time offer says can join: Gateway mode, online, not dismissed for this account,
     /// and the linked repositories read (once per account). None: no offer.
     fn import_offer(&self, cx: &App) -> Option<usize> {
-        let mode = self.projects_mode.read(cx);
+        let mode = self.org_scope.projects_mode.read(cx);
         let scope = mode.scope()?;
         if mode.offline() || self.groups.import_sheet.is_some() || self.groups.groups.import_dismissed(scope) {
             return None;
@@ -512,12 +523,14 @@ impl Workspace {
 
     /// Not now: the offer goes for this organization and account. The ⋯ by "On this computer" still opens the sheet.
     pub(super) fn dismiss_import_offer(&mut self, cx: &mut Context<Self>) {
-        let Some(scope) = self.projects_mode.read(cx).scope().map(str::to_string) else {
+        let Some(scope) = self.org_scope.projects_mode.read(cx).scope().map(str::to_string) else {
             return;
         };
         self.groups.groups.dismiss_import(&scope);
         self.save_groups();
-        self.projects_mode.update(cx, |mode, cx| mode.show_import_hint(cx));
+        self.org_scope
+            .projects_mode
+            .update(cx, |mode, cx| mode.show_import_hint(cx));
         cx.notify();
     }
 
@@ -548,7 +561,7 @@ impl Workspace {
             let on_dismiss = Box::new(cx.listener(|this, _, _, cx| this.dismiss_import_offer(cx)));
             offer_card(count, &org, on_review, on_dismiss, palette)
         });
-        let hint = self.projects_mode.read(cx).import_hint();
+        let hint = self.org_scope.projects_mode.read(cx).import_hint();
         local_head(menu, on_more, hint, offer, palette)
     }
 
@@ -561,7 +574,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let id = gateway_id(&lead.id).filter(|_| gateway)?.to_string();
-        let mode = self.projects_mode.read(cx);
+        let mode = self.org_scope.projects_mode.read(cx);
         let (text, running) = mode.gap_line(&id)?;
         let offline = mode.offline();
         let retry = id.clone();
@@ -628,6 +641,7 @@ impl Workspace {
     /// outside a search, lets the person drag it to another place in the list (`project_drag.rs`).
     pub(super) fn render_plain_project(
         &self,
+        sb: &Sidebar,
         project: &project_groups::PlainProject,
         slot: Option<super::project_drag::ProjectSlot>,
         now: i64,
@@ -716,7 +730,7 @@ impl Workspace {
         } else {
             chats
                 .iter()
-                .map(|chat| self.render_filed_chat(chat, now, palette, cx))
+                .map(|chat| self.render_filed_chat(sb, chat, now, palette, cx))
                 .collect()
         };
         let head = match &slot {
@@ -731,7 +745,7 @@ impl Workspace {
             })
             .into_any_element();
         match slot {
-            Some(slot) => self.project_drop_target(block, slot, palette, cx),
+            Some(slot) => self.project_drop_target(sb, block, slot, palette, cx),
             None => block,
         }
     }
@@ -739,6 +753,7 @@ impl Workspace {
     /// A chat inside a project: the chat's row, set in under the project's name as a Code session's row is.
     pub(super) fn render_filed_chat(
         &self,
+        sb: &Sidebar,
         chat: &SessionSummary,
         now: i64,
         palette: Palette,
@@ -746,7 +761,7 @@ impl Workspace {
     ) -> AnyElement {
         div()
             .pl(px(super::sidebar::SESSION_INDENT - 8.))
-            .child(self.render_chat_row(chat, false, now, palette, cx))
+            .child(self.render_chat_row(sb, chat, false, now, palette, cx))
             .into_any_element()
     }
 
