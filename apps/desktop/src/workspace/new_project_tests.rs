@@ -557,13 +557,19 @@ fn picking_keeps_the_people_picker_open_until_done(cx: &mut TestAppContext) {
     open(&workspace, &backend, cx);
     click(cx, "new-project-add-people");
     draw(cx);
-    let before = cx.debug_bounds("new-project-candidate-u3");
+    let before = (
+        cx.debug_bounds("new-project"),
+        cx.debug_bounds("new-project-candidate-u3"),
+    );
     click(cx, "new-project-candidate-t1");
     draw(cx);
     assert_eq!(
-        cx.debug_bounds("new-project-candidate-u3"),
+        (
+            cx.debug_bounds("new-project"),
+            cx.debug_bounds("new-project-candidate-u3")
+        ),
         before,
-        "a pick does not move the checklist under the pointer"
+        "a pick changes neither the dialog nor the checklist under the pointer"
     );
     click(cx, "new-project-candidate-u3");
     assert_eq!(
