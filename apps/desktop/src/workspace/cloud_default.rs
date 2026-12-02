@@ -142,24 +142,33 @@ impl Workspace {
         if cloud == self.cloud_ui.on {
             return;
         }
-        if cloud {
-            // The folder's own repository when it is the project's, else the project's first.
-            let here = self
-                .code_form
-                .project
-                .as_deref()
-                .and_then(|id| self.projects.iter().find(|folder| folder.id == id))
-                .and_then(super::repo_groups::cloud_repo_of)
-                .filter(|repo| super::repo_groups::cloud_repo_key(repo).is_some_and(|key| project.keys.contains(&key)));
-            self.cloud_ui.on = true;
-            self.cloud_ui.repo = here.or_else(|| project.repo.clone());
-            self.cloud_ui.missing = None;
-            self.cloud_ui.missing_on = None;
-            self.code_form.plain = false;
-            self.load_cloud_account(window, cx);
-        } else {
-            self.leave_cloud(cx);
-        }
+        // What the person typed meanwhile follows the session: drafts are kept per place.
+        self.carry_draft(
+            |this, window, cx| {
+                if cloud {
+                    // The folder's own repository when it is the project's, else the project's first.
+                    let here = this
+                        .code_form
+                        .project
+                        .as_deref()
+                        .and_then(|id| this.projects.iter().find(|folder| folder.id == id))
+                        .and_then(super::repo_groups::cloud_repo_of)
+                        .filter(|repo| {
+                            super::repo_groups::cloud_repo_key(repo).is_some_and(|key| project.keys.contains(&key))
+                        });
+                    this.cloud_ui.on = true;
+                    this.cloud_ui.repo = here.or_else(|| project.repo.clone());
+                    this.cloud_ui.missing = None;
+                    this.cloud_ui.missing_on = None;
+                    this.code_form.plain = false;
+                    this.load_cloud_account(window, cx);
+                } else {
+                    this.leave_cloud(cx);
+                }
+            },
+            window,
+            cx,
+        );
         cx.notify();
     }
 
@@ -246,7 +255,8 @@ impl Workspace {
             self.keep_failed_start(start, window, cx);
         }
         if matches!(self.view, View::NewCode) {
-            self.run_here_after_refusal();
+            // The message follows the session here: drafts are kept per place.
+            self.carry_draft(|this, _, _| this.run_here_after_refusal(), window, cx);
         }
         self.composer_note = Some(format!("{line} Your message is back here, set to run on this computer.").into());
         cx.notify();

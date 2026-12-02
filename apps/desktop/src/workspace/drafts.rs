@@ -485,6 +485,51 @@ impl Workspace {
         self.draft_attachments.clear();
         self.composer.update(cx, |state, cx| state.set_value("", window, cx));
     }
+    /// Moves the visible draft with a change of place the app made, not the person (`cloud_default.rs`): a project's
+    /// default that flips, or a refused cloud start that comes back to this computer. The text and files follow the
+    /// session, and the place it left keeps nothing. A draft already parked at the new place stays, after it.
+    pub(super) fn carry_draft(
+        &mut self,
+        change: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.draft_owner(cx).is_none() {
+            return change(self, window, cx);
+        }
+        let carried = self.capture_draft(cx);
+        self.composer.update(cx, |state, cx| state.set_value("", window, cx));
+        self.draft.images.clear();
+        self.draft.files.clear();
+        change(self, window, cx);
+        self.sync_draft(window, cx);
+        if carried.is_empty() {
+            return;
+        }
+        let parked = self.capture_draft(cx);
+        let text = match parked.text.trim() {
+            "" => carried.text,
+            _ if parked.text == carried.text => carried.text,
+            _ => format!("{}\n\n{}", carried.text, parked.text),
+        };
+        let mut images = carried.images;
+        for image in parked.images {
+            if !images.iter().any(|kept| kept.id == image.id) {
+                images.push(image);
+            }
+        }
+        let mut files = carried.files;
+        for file in parked.files {
+            if !files.iter().any(|kept| kept.id == file.id) {
+                files.push(file);
+            }
+        }
+        self.draft.images = images;
+        self.draft.files = files;
+        self.composer_empty = text.trim().is_empty();
+        self.composer.update(cx, |state, cx| state.set_value(text, window, cx));
+        self.sync_draft(window, cx);
+    }
     pub(super) fn draft_problem(&self, cx: &App) -> Option<SharedString> {
         let owner = self.draft_at.as_ref()?;
         let store = cx.try_global::<ComposerDrafts>()?.scopes.get(&owner.scope)?;

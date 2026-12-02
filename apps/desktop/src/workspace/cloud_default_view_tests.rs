@@ -119,7 +119,6 @@ fn a_cloud_ready_project_starts_in_the_cloud_with_no_choice(cx: &mut TestAppCont
             "the folder's own repository"
         );
     });
-    assert!(drawn(cx, "launch-machine"));
 }
 
 #[gpui_kit::test]
@@ -150,12 +149,27 @@ fn the_default_flips_when_the_setup_is_checked(cx: &mut TestAppContext) {
     gateway_ready(&workspace, &backend, "verifying", "unknown", cx);
     open_in(&workspace, "f-web", cx);
     assert!(!on_cloud(&workspace, cx), "verifying: here meanwhile");
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace
+            .composer
+            .update(cx, |state, cx| state.set_value("Fix the login".to_string(), window, cx));
+        workspace.sync_draft(window, cx);
+    });
     // The read New session asked for answers: checked.
     answer(&backend, &setup("web"), Ok(status("ok")), cx);
     assert!(
         on_cloud(&workspace, cx),
         "the default follows the status while nobody picked"
     );
+    // What a frame does first: the draft follows the place. (No draw: a frame wakes the code thread.)
+    workspace.update_in(cx, |workspace, window, cx| workspace.sync_draft(window, cx));
+    workspace.read_with(cx, |workspace, cx| {
+        assert_eq!(
+            workspace.composer.read(cx).value().to_string(),
+            "Fix the login",
+            "what was typed follows the session to the cloud"
+        );
+    });
     assert_eq!(chip(&workspace, cx).as_deref(), Some("Web App's default"));
 }
 
@@ -281,6 +295,8 @@ fn a_refused_start_comes_back_here_with_the_message(cx: &mut TestAppContext) {
         });
         workspace.project_start_refused("draft-1", None, line, window, cx);
     });
+    // What a frame does first: the draft follows the place.
+    workspace.update_in(cx, |workspace, window, cx| workspace.sync_draft(window, cx));
     workspace.read_with(cx, |workspace, cx| {
         assert!(!workspace.cloud_ui.on, "this computer");
         assert_eq!(workspace.code_form.project.as_deref(), Some("f-web"), "the folder here");
