@@ -1,7 +1,7 @@
 //! How New project's people and teams look (design `pag_efI7bKnKBTc3`, M4-PEOPLE-2 and M4-PEOPLE-ALL): "Add people
 //! or teams", with under it a checklist that stays open while the person picks (Everyone in the organization on top,
-//! then teams, then people; its foot says what is picked, with Clear and Done), then the creator and what was picked
-//! (Everyone as one row). The model is `new_project_people.rs`.
+//! then teams, then people; its foot says what is picked, with Clear and Done), then the creator and, once the
+//! checklist closes, what was picked (Everyone as one row). The model is `new_project_people.rs`.
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::input::Input;
@@ -46,14 +46,17 @@ impl NewProjectDialog {
                 .child(name_with(you.into(), Some("you".into()), palette))
                 .child(quiet_text("Admin", palette)),
         );
-        if let Some(role) = self.everyone {
-            members = members.child(self.render_everyone_row(role, palette, cx));
-        }
-        for member in &self.members {
-            members = members.child(self.render_member_row(member, palette, cx));
-        }
         let open = self.picker == Some(Picker::People);
-        // The field comes first and the picks under it: a pick never moves the checklist under the pointer.
+        // While the checklist is open, its ticks and foot show the picks, and the rows come after Done: a pick never
+        // changes the dialog's height, so the checklist never moves under the pointer.
+        if !open {
+            if let Some(role) = self.everyone {
+                members = members.child(self.render_everyone_row(role, palette, cx));
+            }
+            for member in &self.members {
+                members = members.child(self.render_member_row(member, palette, cx));
+            }
+        }
         // The "Add" row and the picker are one field: a press anywhere else closes the picker.
         let mut field = v_flex()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_picker(Picker::People, cx)))
