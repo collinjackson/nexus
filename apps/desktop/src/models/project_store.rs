@@ -1,7 +1,7 @@
 //! The projects the sidebar lists, in one shape for both sources (`ProjectSummary`). In Local mode they are this
 //! computer's folders and plain projects; in Gateway mode they are `GET /v1/projects`'s. The projects mode picks the
-//! source (`projects_mode.rs`); the two are never mixed. The window's own part (the snapshot, the refresh, writes and
-//! links) is `workspace/project_store.rs`; this file holds the rules, with no UI.
+//! source (`projects_mode.rs`); the two are never mixed. The model's own part (the snapshot, the refresh, writes and
+//! links) is `gateway_projects.rs`; this file holds the rules, with no UI.
 
 use serde_json::Value;
 

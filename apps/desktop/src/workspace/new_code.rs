@@ -800,7 +800,7 @@ impl Workspace {
         }
         self.visit(Place::NewCode);
         self.reset_chat();
-        self.view = View::NewCode;
+        self.set_view(View::NewCode);
         self.load_diff_comments();
         self.title = SharedString::default();
         let org = self
@@ -1296,6 +1296,34 @@ impl Workspace {
         }
     }
 
+    /// The "+" of a Gateway group (`gateway_groups.rs`): a session in the copy that answers (`ready`), else in the cloud
+    /// on the group's first repository.
+    pub(super) fn open_new_in_gateway(
+        &mut self,
+        lead: &crate::code::CodeProject,
+        ready: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(project) = ready {
+            self.open_new_code_in(project, window, cx);
+            return;
+        }
+        let Some(repo) = lead.remotes.first().and_then(|remote| crate::links::repo_ref(remote)) else {
+            return;
+        };
+        self.open_new_code(window, cx);
+        self.cloud_ui.on = true;
+        self.cloud_ui.repo = Some(crate::cloud::CloudRepo {
+            name: repo.path.clone(),
+            url: format!("https://{}/{}", repo.host, repo.path),
+            private: false,
+            pushed_at: None,
+        });
+        self.focus_composer(window, cx);
+        cx.notify();
+    }
+
     /// A new session in `project_id`, from its "+" in the sidebar or the project menu.
     pub(super) fn open_new_code_in(&mut self, project_id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.open_new_code(window, cx);
@@ -1775,7 +1803,11 @@ impl Workspace {
             )
             // A project's own choice (`projects_mode.rs`): greyed while projects are off. Cloud above still runs a
             // repository in the cloud in both modes.
-            .children((!plain).then(|| self.render_cloud_default_row(palette)).flatten())
+            .children(
+                (!plain)
+                    .then(|| super::projects_mode::cloud_default_row(self.project_cloud(cx), palette))
+                    .flatten(),
+            )
             .children(servers)
             .child(div().h(px(8.)))
             .child(

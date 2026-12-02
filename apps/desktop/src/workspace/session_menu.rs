@@ -310,7 +310,9 @@ impl Workspace {
         let machine_state = cloud.and_then(|machine| super::sidebar_machines::machine_state_mark(machine, palette));
         // In a Gateway project's group, cloud is the default: a cloud session shows no cloud, and a session on this
         // computer is tagged "local" (P-154).
-        let gateway_here = self.gateway_session_here(&session.id);
+        let gateway_here = self
+            .gateway_view(cx)
+            .and_then(|gateway| gateway.session_here(&session.id));
         let picked = self.sidebar_filter.picked.has(&session.id);
         let mark_slot = if picked {
             super::sidebar::picked_mark(palette)
