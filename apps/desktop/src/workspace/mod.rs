@@ -472,8 +472,6 @@ pub struct Workspace {
     view: View,
     /// The organization this window shows and what belongs to it alone (`org_scope.rs`).
     org_scope: org_scope::OrgScope,
-    /// Whether the organization's Gateway has projects on: its own model (`models/projects_mode.rs`).
-    projects_mode: Entity<crate::models::projects_mode::ProjectsMode>,
     terminal_identity: Option<crate::windows::retention::Identity>,
     /// Unread notifications, for the Inbox row.
     inbox: usize,
@@ -1150,8 +1148,7 @@ impl Workspace {
             #[cfg(test)]
             account_view_fixture: false,
             view: View::Chat,
-            org_scope: org_scope::OrgScope::default(),
-            projects_mode,
+            org_scope: org_scope::OrgScope::new(projects_mode),
             terminal_identity: None,
             inbox: 0,
             agent: agent_configured(),
@@ -2132,7 +2129,7 @@ impl Workspace {
         self.clear_navigation();
         self.settings.shell.positions.clear();
         self.leave_org(cx);
-        self.projects_mode.update(cx, |mode, _| mode.forget());
+        self.org_scope.projects_mode.update(cx, |mode, _| mode.forget());
         self.diff_comments.clear();
         self.replies.clear();
         self.forget_assistant();
