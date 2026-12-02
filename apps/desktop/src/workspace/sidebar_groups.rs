@@ -30,6 +30,9 @@ use crate::project_groups::{self, Groups, Home};
 use crate::workspace::MenuTrigger as _;
 use crate::workspace::menu_item_hover;
 
+/// A plain project's menu row that removes it. Its chats go to Recent, as its tooltip says.
+pub(super) const REMOVE_PLAIN: &str = "Remove project";
+
 /// The groups of the organization on screen, and the sidebar's state around them.
 #[derive(Default)]
 pub(super) struct GroupsState {
@@ -851,7 +854,7 @@ impl Workspace {
         }
     }
 
-    /// A plain project's "⋯" menu, as a Code project's (`render_project_actions`): Remove, whose chats go to Recent.
+    /// A plain project's "⋯" menu, as a Code project's (`REMOVE_PLAIN` its one row) (`render_project_actions`): Remove, whose chats go to Recent.
     fn render_plain_project_menu(
         &self,
         project: &project_groups::PlainProject,
@@ -859,17 +862,14 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let id = project.id.clone();
-        let remove = super::sidebar::menu_row(
-            "plain-project-remove",
-            Lucide::Trash,
-            tr("Remove project (its chats go to Recent)"),
-            palette,
-        )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            cx.stop_propagation();
-            this.overlay.close_project_menu();
-            this.remove_plain_project(id.clone(), cx);
-        }));
+        // Named as a Code project's rows are ("Archive project"); what happens to the chats is its tooltip.
+        let remove = super::sidebar::menu_row("plain-project-remove", Lucide::Trash, tr(REMOVE_PLAIN), palette)
+            .tooltip(|window, cx| Tooltip::new(tr("Its chats go to Recent.")).build(window, cx))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.overlay.close_project_menu();
+                this.remove_plain_project(id.clone(), cx);
+            }));
         div().absolute().right_0().top(px(ROW)).child(
             deferred(
                 anchored()
