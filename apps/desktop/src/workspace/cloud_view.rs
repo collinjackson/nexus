@@ -44,6 +44,10 @@ pub(super) struct CloudUi {
     pub missing: Option<CloudRepo>,
     /// The server `missing` was picked for; None for this computer.
     pub missing_on: Option<String>,
+    /// The Gateway project New session is in, for its cloud default (`cloud_default.rs`). Gateway mode only.
+    pub project: Option<super::cloud_default::InProject>,
+    /// The person picked where this new session runs: the project's default no longer moves it.
+    pub run_picked: bool,
     pub(super) repos: Option<Result<Vec<CloudRepo>, SharedString>>,
     search: Entity<InputState>,
     pub query: String,
@@ -141,6 +145,8 @@ impl CloudUi {
             repo: None,
             missing: None,
             missing_on: None,
+            project: None,
+            run_picked: false,
             repos: None,
             search,
             query: String::new(),
@@ -573,12 +579,17 @@ impl Workspace {
             text: prompt,
             attachments,
         };
+        // In a Cloud ready Gateway project, Gateway starts it with all the project's repositories.
+        let project = self
+            .project_start(cx)
+            .map(|project| crate::cloud::project_start::ProjectRun::new(project.id, project.name));
         let start = CloudStart {
             request_id: uuid::Uuid::new_v4().to_string(),
             repo: repo.url,
             new: new.clone(),
             waiting: Waiting::default(),
             cloning: Default::default(),
+            project,
         };
         self.begin_launch_motion(cx);
         let launch_motion = self.launch_motion.clone();
@@ -731,7 +742,7 @@ impl Workspace {
     /// whose machine sleeps.
     pub(super) fn coming_machine(&self, view: &CodeView) -> Option<CloudView> {
         let session = match view.pending.as_ref().and_then(|pending| pending.cloud.as_ref()) {
-            Some(start) => start.session_id(),
+            Some(start) => start.machine_session(),
             None if view.blocks.is_empty() => view.id.clone(),
             None => return None,
         };
@@ -999,11 +1010,12 @@ impl Workspace {
             move |this, ended, window, cx| match ended {
                 Ok(crate::cloud::Ended::Gone) => {
                     // Ended while it started: its waiting messages go, and so does its start.
-                    if let Some(start) = this.cloud_ui.starting.take_if(|start| start.session_id() == session) {
+                    let ours = |start: &CloudStart| start.session_id() == session || start.machine_session() == session;
+                    if let Some(start) = this.cloud_ui.starting.take_if(|start| ours(start)) {
                         start.waiting.end();
                         this.code_form.starting = None;
                     }
-                    let open = this.starting_cloud().filter(|start| start.session_id() == session);
+                    let open = this.starting_cloud().filter(|start| ours(start));
                     if let Some(start) = open {
                         start.waiting.end();
                     }
@@ -1149,6 +1161,7 @@ mod tests {
             },
             waiting: Waiting::default(),
             cloning: Default::default(),
+            project: None,
         };
         start.new.attachments.upload = Some(std::sync::Arc::default());
         for text in ["second", "third"] {

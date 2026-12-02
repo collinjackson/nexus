@@ -68,14 +68,12 @@ impl<'a> GatewayGroups<'a> {
     /// The Gateway project a Code project's sessions show in: its repository's, when exactly one shown project lists
     /// it. A hidden project's folders stay on this computer's list.
     pub(super) fn owner(&self, project: &CodeProject) -> Option<String> {
-        // A folder the person put in a project (Import) joins it; a copy on another machine goes by its repository.
+        // A folder the person put in a project (Import) joins it, and so does a cloud machine Gateway started from a
+        // project here (`cloud_default.rs`). Another copy on another machine goes by its repository.
         let groups = self.groups;
-        let picks = |local: &str| {
-            project
-                .machine
-                .is_none()
-                .then(|| groups.gateway_link(local).map(str::to_string))
-                .flatten()
+        let picks = |local: &str| match project.machine.as_deref() {
+            None => groups.gateway_link(local).map(str::to_string),
+            Some(machine) => groups.gateway_machine(machine).map(str::to_string),
         };
         folder_owner(&self.listed.projects, project, &picks)
             .map(|(owner, _)| owner)

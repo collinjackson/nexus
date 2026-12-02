@@ -50,6 +50,7 @@
 
 pub mod gateway;
 pub mod history;
+pub mod sessions;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;

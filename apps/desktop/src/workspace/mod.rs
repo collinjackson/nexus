@@ -32,6 +32,10 @@ mod chat_skills;
 mod cite_selection;
 mod claude_trust;
 mod clone_form;
+mod cloud_default;
+#[cfg(test)]
+#[path = "cloud_default_view_tests.rs"]
+mod cloud_default_view_tests;
 mod cloud_view;
 pub(crate) mod code_block;
 mod code_dock;
@@ -969,6 +973,10 @@ impl Workspace {
         ];
         // Projects on or off, and the Gateway's projects (`models/projects_mode.rs`, `org_scope.rs`).
         subscriptions.extend(Self::follow_projects(&projects_mode, cx));
+        // New session in a Gateway project follows its cloud default as statuses arrive (`cloud_default.rs`).
+        subscriptions.push(cx.observe_in(&projects_mode, window, |this, _, window, cx| {
+            this.follow_cloud_default(window, cx)
+        }));
         // A window that opens without the focus starts with a still caret.
         crate::motion::caret_follows_focus(window, cx);
         // Esc and Tab are read before any keybinding: the composer binds both for itself, and bindings run before
@@ -2801,7 +2809,9 @@ impl Workspace {
                     self.release_pending_first_provider(&draft, cx);
                     if self.code_form.starting.as_ref() == Some(&draft) {
                         self.code_form.starting = None;
-                        self.cloud_ui.starting = None;
+                        if let Some(start) = self.cloud_ui.starting.take() {
+                            self.place_project_start(&start);
+                        }
                         self.clear_first_provider(cx);
                     }
                     if self.pending_created(&draft, &id) {
@@ -2875,6 +2885,15 @@ impl Workspace {
                         self.sync_draft(window, cx);
                         self.restore_submitted_draft(start.submission, None, window, cx);
                         self.local_mode.failed_provider_drafts.insert(start.project, error);
+                        continue;
+                    }
+                    // Gateway refused a project start: back to this computer, message kept (`cloud_default.rs`).
+                    let refused = start
+                        .as_ref()
+                        .and_then(|start| start.project.as_ref())
+                        .and_then(crate::cloud::project_start::ProjectRun::take_refused);
+                    if ours && let Some(line) = refused {
+                        self.project_start_refused(&draft, start, line, window, cx);
                         continue;
                     }
                     if self.pending_failed(&draft, &error) {

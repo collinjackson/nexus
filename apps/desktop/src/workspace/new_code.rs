@@ -801,6 +801,9 @@ impl Workspace {
         self.visit(Place::NewCode);
         self.reset_chat();
         self.set_view(View::NewCode);
+        // The project's cloud default is set by what opened it (`cloud_default.rs`).
+        self.cloud_ui.project = None;
+        self.cloud_ui.run_picked = false;
         self.load_diff_comments();
         self.title = SharedString::default();
         let org = self
@@ -1296,8 +1299,9 @@ impl Workspace {
         }
     }
 
-    /// The "+" of a Gateway group (`gateway_groups.rs`): a session in the copy that answers (`ready`), else in the cloud
-    /// on the group's first repository.
+    /// The "+" of a Gateway group (`gateway_groups.rs`): a session in the copy that answers (`ready`), in the cloud when
+    /// the project is Cloud ready (`cloud_default.rs`). With no copy here and no checked setup, on this computer with
+    /// the offer to clone the project's first repository.
     pub(super) fn open_new_in_gateway(
         &mut self,
         lead: &crate::code::CodeProject,
@@ -1307,6 +1311,20 @@ impl Workspace {
     ) {
         if let Some(project) = ready {
             self.open_new_code_in(project, window, cx);
+            return;
+        }
+        let in_project = super::gateway_groups::gateway_id(&lead.id).and_then(|id| self.in_project(None, Some(id), cx));
+        if let Some(project) = in_project {
+            self.open_new_code(window, cx);
+            self.code_form.project = None;
+            let repo = project.repo.clone();
+            self.enter_project(Some(project), window, cx);
+            if !self.cloud_ui.on {
+                self.cloud_ui.missing = repo;
+                self.cloud_ui.missing_on = None;
+            }
+            self.focus_composer(window, cx);
+            cx.notify();
             return;
         }
         let Some(repo) = lead.remotes.first().and_then(|remote| crate::links::repo_ref(remote)) else {
@@ -1327,7 +1345,7 @@ impl Workspace {
     /// A new session in `project_id`, from its "+" in the sidebar or the project menu.
     pub(super) fn open_new_code_in(&mut self, project_id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.open_new_code(window, cx);
-        self.code_form.project = Some(project_id);
+        self.code_form.project = Some(project_id.clone());
         self.code_form.plain = false;
         self.code_form.use_project();
         self.cloud_ui.on = false;
@@ -1336,6 +1354,14 @@ impl Workspace {
         self.cloud_ui.missing_on = None;
         self.code_form.remember();
         self.overlay.close_launch_menu();
+        // A folder here in a Gateway project runs where the project's default says (`cloud_default.rs`). A copy on a
+        // server stays there.
+        let here = self
+            .projects
+            .iter()
+            .any(|project| project.id == project_id && project.machine.is_none());
+        let in_project = here.then(|| self.in_project(Some(&project_id), None, cx)).flatten();
+        self.enter_project(in_project, window, cx);
         self.sync_draft(window, cx);
         self.focus_composer(window, cx);
         cx.notify();
@@ -1673,7 +1699,10 @@ impl Workspace {
             .and_then(|project| project.machine.as_deref())
             .or(missing.and(self.cloud_ui.missing_on.as_deref()))
             .and_then(|machine| self.servers.iter().find(|server| server.id == machine));
+        let default_chip = (!plain && cloud).then(|| self.default_chip(cx)).flatten();
         let (machine_icon, machine): (Lucide, SharedString) = match server {
+            // The project's cloud default, as its own (`cloud_default.rs`).
+            _ if default_chip.is_some() => (Lucide::Cloud, default_chip.unwrap_or_default()),
             _ if plain || cloud => (Lucide::Cloud, "Cloud".into()),
             Some(server) => (Lucide::Server, server.name.clone().into()),
             None => (Lucide::Laptop, crate::code::THIS_COMPUTER.into()),
@@ -1742,6 +1771,8 @@ impl Workspace {
     fn render_machine_menu(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let plain = matches!(self.view, View::Chat);
         let cloud = self.cloud_ui.on && !plain;
+        // The project's default row is checked instead of Cloud while the session follows it.
+        let following = self.default_chip(cx);
         let picked_server = self
             .code_form
             .project
@@ -1766,7 +1797,10 @@ impl Workspace {
                     !cloud && !plain && picked_server.as_deref() == Some(server.id.as_str()),
                     palette,
                 )
-                .on_click(cx.listener(move |this, _, window, cx| this.run_on(Some(&id), window, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.run_picked(false, cx);
+                    this.run_on(Some(&id), window, cx)
+                }))
             })
             .collect();
         self.launch_box("launch-machine-menu", 256., palette, cx)
@@ -1786,26 +1820,33 @@ impl Workspace {
                     !cloud && !plain && picked_server.is_none(),
                     palette,
                 )
-                .on_click(cx.listener(|this, _, window, cx| this.run_on(None, window, cx))),
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.run_picked(false, cx);
+                    this.run_on(None, window, cx)
+                })),
             )
             .child(
                 menu_row(
                     "launch-machine-cloud",
                     "Cloud".into(),
                     Some("A machine of its own. Keeps running when you close the laptop".into()),
-                    cloud || plain,
+                    (cloud && following.is_none()) || plain,
                     palette,
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
+                    this.run_picked(true, cx);
                     this.leave_plain(window, cx);
                     this.pick_cloud(window, cx)
                 })),
             )
-            // A project's own choice (`projects_mode.rs`): greyed while projects are off. Cloud above still runs a
-            // repository in the cloud in both modes.
+            // A project's own choice (`projects_mode.rs`, `cloud_default.rs`): greyed while projects are off. Cloud
+            // above still runs a repository in the cloud in both modes.
             .children(
                 (!plain)
-                    .then(|| super::projects_mode::cloud_default_row(self.project_cloud(cx), palette))
+                    .then(|| {
+                        let row = self.default_row(cx);
+                        super::projects_mode::cloud_default_row(self.project_cloud(cx), row, palette)
+                    })
                     .flatten(),
             )
             .children(servers)
@@ -1876,7 +1917,7 @@ impl Workspace {
 
     /// A pick in a plain session's "Runs on" menu: the session is no longer a chat, so New session opens, and the next
     /// one opens there too (`rememberPlace`).
-    fn leave_plain(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn leave_plain(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.view, View::Chat) {
             return;
         }
