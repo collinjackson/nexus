@@ -2,7 +2,7 @@
 //! Setup and Secrets, which open the project page (`project_page/`), and the row's setup status chip. In Local mode the
 //! chip is greyed with one quiet line, and the menu rows open the page with every write off.
 //!
-//! The menu and the chip take the row's [`CloudLink`] (`Workspace::project_link`, `project_page_open.rs`): `None` draws
+//! The menu and the chip take the row's [`CloudLink`] (`Workspace::project_link`, `org_scope.rs`): `None` draws
 //! nothing. The run-location row takes the window's [`Cloud`] (`Workspace::project_cloud`, `org_scope.rs`).
 
 use std::rc::Rc;
@@ -90,7 +90,7 @@ const MENU_PARTS: [Part; 3] = [
     },
 ];
 
-/// What a project row's cloud parts need (`Workspace::project_link`, `project_page_open.rs`): how they are drawn, the
+/// What a project row's cloud parts need (`Workspace::project_link`, `org_scope.rs`): how they are drawn, the
 /// chip's setup answer, and what opens the project page on a tab. None for a row with nothing to open: no account in
 /// Local mode, or, in Gateway mode, a folder in no Gateway project.
 #[derive(Clone)]

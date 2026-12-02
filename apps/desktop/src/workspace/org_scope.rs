@@ -8,15 +8,18 @@
 //! Late answers of the old sign-in are dropped where they land: Gateway's reads go through `Event::ReadSnapshot`, and a
 //! Code access read names its credential (`CodeEvent::Access`).
 
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use super::gateway_groups::GatewayGroups;
-use super::projects_mode::Cloud;
+use super::overlay::OverlaySlot;
+use super::project_page::{PageEvent, ProjectPage, Tab, Target};
+use super::projects_mode::{Cloud, CloudLink};
 use super::{View, Workspace, inbox_view, team_presence};
 use crate::gateway::Account;
 use crate::models::gateway_projects::ProjectsGateway;
 use crate::models::projects_mode::{self, ProjectsEvent, ProjectsMode};
-use gpui_kit::{App, Context, Entity, Subscription};
+use gpui_kit::*;
 
 /// What a window holds for the organization it shows: who is signed in there, who pays and what was spent, and the
 /// team. `leave_org` forgets all of it except `had_account`.
@@ -316,6 +319,104 @@ impl Workspace {
     /// How the project cloud parts are drawn (`projects_mode.rs`); `None` with no account in Local mode.
     pub(super) fn project_cloud(&self, cx: &App) -> Option<Cloud> {
         Cloud::of(self.org_scope.account.as_ref(), self.projects_mode.read(cx).mode())
+    }
+
+    /// Row `row`'s cloud parts: a Gateway project's group (Gateway mode), or a project on this computer (Local mode).
+    /// None for a row with nothing to open.
+    pub(super) fn project_link(&self, row: &str, cx: &Context<Self>) -> Option<CloudLink> {
+        let cloud = self.project_cloud(cx)?;
+        let mode = self.projects_mode.read(cx);
+        let setup = match cloud {
+            Cloud::Available => {
+                let id = super::gateway_groups::gateway_id(row)?;
+                mode.gateway_projects()?
+                    .projects
+                    .iter()
+                    .find(|project| project.id == id)?;
+                mode.setup_of(id).cloned()
+            }
+            Cloud::Unavailable(_) => None,
+        };
+        let workspace = cx.entity().downgrade();
+        let target = row.to_string();
+        Some(CloudLink {
+            cloud,
+            setup,
+            row: row.to_string(),
+            open: Rc::new(move |tab, window, cx| {
+                let _ = workspace.update(cx, |this, cx| this.open_project_page(&target, tab, window, cx));
+            }),
+        })
+    }
+
+    /// Open row `row`'s project page on `tab` (`project_ui.rs`).
+    pub(super) fn open_project_page(&mut self, row: &str, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay.close_project_menu();
+        let Some(cloud) = self.project_cloud(cx) else {
+            return;
+        };
+        let target = match cloud {
+            Cloud::Available => Target::Gateway {
+                id: super::gateway_groups::gateway_id(row).unwrap_or(row).to_string(),
+            },
+            Cloud::Unavailable(line) => {
+                let project = self.projects.iter().find(|project| project.id == row);
+                Target::Local {
+                    name: project.map_or_else(|| row.to_string(), |project| project.name.clone()),
+                    folder: self.code.as_ref().and_then(|code| {
+                        code.project_folder(row)
+                            .ok()
+                            .map(|path| crate::pages::desktop_app::tilde(&path.to_string_lossy()).into())
+                    }),
+                    line,
+                }
+            }
+        };
+        let org = self.org_shown();
+        // From the projects model, not the window's account field, which moves between shapes of `Workspace`.
+        let person = self.projects_mode.read(cx).person();
+        let mode = self.projects_mode.clone();
+        let under = self.view_key();
+        let row = row.to_string();
+        let page = cx.new(|cx| ProjectPage::new(row, target, tab, org, person, mode, under, window, cx));
+        let subscription = cx.subscribe_in(&page, window, |this, _, event: &PageEvent, window, cx| match event {
+            PageEvent::Closed => this.close_project_page(cx),
+            PageEvent::Session { row, prompt } => {
+                this.close_project_page(cx);
+                this.open_new_code_in(row.clone(), window, cx);
+                let prompt = prompt.clone();
+                this.composer
+                    .update(cx, |state, cx| state.set_value(prompt, window, cx));
+            }
+        });
+        self.project_ui.open(page, subscription);
+        cx.notify();
+    }
+
+    pub(super) fn close_project_page(&mut self, cx: &mut Context<Self>) {
+        if self.project_ui.close() {
+            cx.notify();
+        }
+    }
+
+    /// The open project page as the main area, unless it went stale (`ProjectUi::shown`).
+    pub(super) fn render_project_page(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (under, cloud) = (self.view_key(), self.project_cloud(cx));
+        self.project_ui.shown(under, cloud, cx)
+    }
+
+    /// What the main area shows, as a number: the view and, for a session, which one.
+    fn view_key(&self) -> u64 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        std::mem::discriminant(&self.view).hash(&mut hasher);
+        match &self.view {
+            View::Code(view) => view.id.hash(&mut hasher),
+            View::Chat => self.current.hash(&mut hasher),
+            View::Settings(section) => format!("{section:?}").hash(&mut hasher),
+            View::Page(page) => format!("{page:?}").hash(&mut hasher),
+            _ => {}
+        }
+        hasher.finish()
     }
 }
 

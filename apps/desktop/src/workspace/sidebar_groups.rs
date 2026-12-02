@@ -184,7 +184,7 @@ impl Workspace {
         let subscription = cx.subscribe_in(&input, window, |this, state, event: &InputEvent, _, cx| match event {
             InputEvent::PressEnter { .. } => {
                 let name = state.read(cx).value().to_string();
-                if let Some(renaming) = this.project_renaming.take()
+                if let Some(renaming) = this.project_ui.renaming.take()
                     && let Some(id) = super::gateway_groups::gateway_id(&renaming.id)
                 {
                     this.rename_gateway_project(id, name, cx);
@@ -192,13 +192,13 @@ impl Workspace {
                 cx.notify();
             }
             InputEvent::Blur => {
-                this.project_renaming = None;
+                this.project_ui.renaming = None;
                 cx.notify();
             }
             _ => {}
         });
         input.update(cx, |state, cx| state.focus(window, cx));
-        self.project_renaming = Some(super::gateway_rows::ProjectRenaming {
+        self.project_ui.renaming = Some(super::gateway_rows::ProjectRenaming {
             id: lead.to_string(),
             input,
             _subscription: subscription,

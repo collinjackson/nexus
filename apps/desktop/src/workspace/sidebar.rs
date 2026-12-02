@@ -1098,7 +1098,7 @@ impl Workspace {
                     self.project_place_icon(&places, folded, palette)
                 })
                 .child(if gateway {
-                    super::gateway_rows::name(project, self.project_renaming.as_ref())
+                    super::gateway_rows::name(project, self.project_ui.renaming.as_ref())
                 } else {
                     div()
                         .flex_1()

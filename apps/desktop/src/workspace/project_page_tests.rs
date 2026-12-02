@@ -67,7 +67,7 @@ fn open(workspace: &Entity<Workspace>, row: &str, tab: Tab, cx: &mut VisualTestC
     });
     cx.run_until_parked();
     workspace.read_with(cx, |workspace, _| {
-        workspace.project_page.as_ref().expect("the page").0.clone()
+        workspace.project_ui.page().expect("the page").clone()
     })
 }
 
@@ -151,7 +151,7 @@ fn a_local_page_closes_when_projects_come_on(cx: &mut TestAppContext) {
     cx.run_until_parked();
     answer(&backend, PROBE_PATH, Ok(seeded()), cx);
     assert!(!drawn(cx, "project-page"), "the Local page's line no longer holds");
-    let open = workspace.read_with(cx, |workspace, _| workspace.project_page.is_some());
+    let open = workspace.read_with(cx, |workspace, _| workspace.project_ui.page().is_some());
     assert!(!open);
 }
 
@@ -603,7 +603,7 @@ fn the_four_chips_show_and_a_folded_project_keeps_failed(cx: &mut TestAppContext
     cx.update(|window, cx| (link.open)(Tab::Setup, window, cx));
     cx.run_until_parked();
     let tab = workspace.read_with(cx, |workspace, cx| {
-        workspace.project_page.as_ref().map(|(page, _)| page.read(cx).tab)
+        workspace.project_ui.page().map(|page| page.read(cx).tab)
     });
     assert_eq!(tab, Some(Tab::Setup));
     let tip = super::projects_mode::chip_tip(&Setup {

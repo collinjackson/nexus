@@ -68,9 +68,9 @@ mod project_import_run;
 mod project_import_tests;
 mod project_import_view;
 mod project_page;
-mod project_page_open;
 #[cfg(test)]
 mod project_page_tests;
+mod project_ui;
 mod projects_mode;
 mod setup_fix;
 mod share_ui;
@@ -496,8 +496,8 @@ pub struct Workspace {
     org_scope: org_scope::OrgScope,
     /// Whether the organization's Gateway has projects on, and its projects: its own model (`models/projects_mode.rs`).
     projects_mode: Entity<crate::models::projects_mode::ProjectsMode>,
-    /// A Gateway project's name being edited in its row (`gateway_rows.rs`).
-    project_renaming: Option<gateway_rows::ProjectRenaming>,
+    /// A Gateway project's name being edited in its row, and the project page over the main area (`project_ui.rs`).
+    project_ui: project_ui::ProjectUi,
     terminal_identity: Option<crate::windows::retention::Identity>,
     /// Unread notifications, for the Inbox row.
     inbox: usize,
@@ -705,8 +705,6 @@ pub struct Workspace {
     setup: setup_fix::FixState,
     /// The open page of `pages/`, as a place or a section of Settings.
     native_page: Option<(crate::pages::PageId, AnyView)>,
-    /// The project page over the main area (`project_page_open.rs`).
-    project_page: Option<(Entity<project_page::ProjectPage>, Subscription)>,
     models_page: models_view::ModelsState,
     library_search: Entity<InputState>,
     /// The library row being opened, until its page or text arrives.
@@ -1178,7 +1176,7 @@ impl Workspace {
             view: View::Chat,
             org_scope: org_scope::OrgScope::default(),
             projects_mode,
-            project_renaming: None,
+            project_ui: Default::default(),
             terminal_identity: None,
             inbox: 0,
             agent: agent_configured(),
@@ -1312,7 +1310,6 @@ impl Workspace {
             settings: settings_view::SettingsState::new(window, cx),
             setup: Default::default(),
             native_page: None,
-            project_page: None,
             assistant: Default::default(),
             accounts: Default::default(),
             models_page: models_view::ModelsState::new(window, cx),
