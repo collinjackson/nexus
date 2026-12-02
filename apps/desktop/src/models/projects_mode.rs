@@ -3,17 +3,18 @@
 //! older). Any other answer keeps the mode saved for that organization, or Local mode when none is. The mode is saved
 //! per Gateway, person and organization, so the next start draws it at once, before the probe answers.
 //!
-//! In Local mode the project cloud parts (Members, Setup, Secrets, the status chip, cloud by default) are drawn but
-//! unavailable, with one quiet line. Repository cloud sessions work in both modes.
+//! [`ProjectsMode`] is one window's model of it. The window reads it and redraws when it changes. In Local mode the
+//! project cloud parts (Members, Setup, Secrets, the status chip, cloud by default) are drawn but unavailable, with one
+//! quiet line (`workspace/projects_mode.rs`). Repository cloud sessions work in both modes.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use gpui_kit::{Context, Task};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// The probe's path. A list read: the Gateway answers it with the organization's projects when projects are on.
-pub const PROBE_PATH: &str = "/v1/projects";
+use crate::backend::DetailedRequest;
 
 /// How long the probe may wait. Past it, the saved mode stays.
 pub const PROBE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(15);
@@ -32,6 +33,80 @@ pub enum Mode {
 impl Mode {
     pub fn gateway(self) -> bool {
         self == Mode::Gateway
+    }
+}
+
+/// One window's mode: for which account it is, and the probe running for it.
+#[derive(Default)]
+pub struct ProjectsMode {
+    scope: Option<String>,
+    mode: Mode,
+    probe: Option<Task<()>>,
+}
+
+impl ProjectsMode {
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    #[cfg(test)]
+    pub fn probing(&self) -> bool {
+        self.probe.is_some()
+    }
+
+    /// Signed out or on another Gateway: the next account read probes again.
+    pub fn forget(&mut self) {
+        self.scope = None;
+        self.probe = None;
+    }
+
+    /// The account was read, for `scope` ([`scope`]). Another account or organization draws its saved mode at once,
+    /// then probes once with the call `probe` makes. No call (no account Gateway) probes nothing.
+    pub fn account_read(
+        &mut self,
+        scope: Option<String>,
+        probe: impl FnOnce() -> Option<DetailedRequest>,
+        cx: &mut Context<Self>,
+    ) {
+        if scope.is_some() && scope == self.scope {
+            return;
+        }
+        self.scope = scope.clone();
+        self.mode = scope.as_deref().and_then(load).unwrap_or_default();
+        self.probe = None;
+        cx.notify();
+        let Some(scope) = scope else {
+            return;
+        };
+        let Some(request) = probe() else {
+            return;
+        };
+        let deadline = cx.background_executor().timer(PROBE_DEADLINE);
+        self.probe = Some(cx.spawn(async move |this, cx| {
+            let mode = match futures::future::select(request, Box::pin(deadline)).await {
+                futures::future::Either::Left((answer, _)) => from_probe(&answer),
+                futures::future::Either::Right(_) => None,
+            };
+            let _ = this.update(cx, |this, cx| this.probed(&scope, mode, cx));
+        }));
+    }
+
+    /// The probe answered for `scope`. An answer for an account or organization left meanwhile is dropped.
+    fn probed(&mut self, scope: &str, mode: Option<Mode>, cx: &mut Context<Self>) {
+        if self.scope.as_deref() != Some(scope) {
+            return;
+        }
+        self.probe = None;
+        let Some(mode) = mode else {
+            return;
+        };
+        if let Err(error) = save(scope, mode) {
+            eprintln!("nexus-desktop-gpui: projects mode: {error}");
+        }
+        if self.mode != mode {
+            self.mode = mode;
+            cx.notify();
+        }
     }
 }
 

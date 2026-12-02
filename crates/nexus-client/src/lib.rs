@@ -52,6 +52,7 @@ mod lenient;
 pub use nexus_local_agents as local_agents;
 pub mod local_sessions;
 pub mod machine_key;
+pub mod projects;
 pub mod qr;
 pub mod session_share;
 pub mod sse;

@@ -18,6 +18,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::code_dock::menu_box;
+use super::projects_mode;
 use super::{SettingsSection, ThemeChoice, View, Workspace, glyph, initials};
 use crate::code::{self, Status};
 use crate::i18n::tr;
@@ -836,7 +837,7 @@ impl Workspace {
                 .child(self.project_place_icon(&places, folded, palette))
                 .child(div().flex_1().min_w(px(0.)).truncate().child(project.name.clone()))
                 // The project's cloud status chip (`projects_mode.rs`): its slot, greyed while projects are off.
-                .children(self.render_project_status_slot(&project.id, palette))
+                .children(projects_mode::status_slot(self.project_cloud(cx), &project.id, palette))
                 // Status and count keep their place in the row while the actions make room on their right.
                 .when_some(hidden_state, |row, state| {
                     row.child(status_mark(&format!("project-{}", project.id), state, palette))
@@ -1120,7 +1121,7 @@ impl Workspace {
                             .child(pin)
                             .child(archive)
                             .children(self.render_project_trust(&project.id, ids, palette, window, cx))
-                            .children(self.render_project_cloud_parts(palette)),
+                            .children(projects_mode::cloud_parts(self.project_cloud(cx), palette)),
                         ),
                     ),
             )

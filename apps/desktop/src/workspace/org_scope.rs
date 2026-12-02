@@ -8,8 +8,11 @@
 //! Late answers of the old sign-in are dropped where they land: Gateway's reads go through `Event::ReadSnapshot`, and a
 //! Code access read names its credential (`CodeEvent::Access`).
 
+use super::projects_mode::Cloud;
 use super::{View, Workspace, inbox_view};
-use gpui_kit::Context;
+use crate::gateway::Account;
+use crate::models::projects_mode;
+use gpui_kit::{App, Context};
 
 impl Workspace {
     /// Forget everything this window read for the organization it shows. Its chats' answers stop; what streamed stays on
@@ -99,5 +102,20 @@ impl Workspace {
             // Library reads again on every account (its audience labels name the organization).
             _ => {}
         }
+    }
+
+    /// The account was read: projects on or off for its organization (`models/projects_mode.rs`). Another account or
+    /// organization draws its saved mode at once, then probes once.
+    pub(super) fn projects_account_read(&mut self, account: &Account, cx: &mut Context<Self>) {
+        let scope = projects_mode::scope(self.gateway.url(), account);
+        let gateway = self.account_gateway();
+        self.projects_mode.update(cx, |mode, cx| {
+            mode.account_read(scope, || gateway.map(|gateway| gateway.projects_probe()), cx)
+        });
+    }
+
+    /// How the project cloud parts are drawn (`projects_mode.rs`); `None` with no account.
+    pub(super) fn project_cloud(&self, cx: &App) -> Option<Cloud> {
+        Cloud::of(self.account.as_ref(), self.projects_mode.read(cx).mode())
     }
 }

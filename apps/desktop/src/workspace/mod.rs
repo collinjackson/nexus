@@ -471,8 +471,8 @@ pub struct Workspace {
     view: View,
     /// Who is signed in and in which organization (`GET /v1/tenants/me`).
     account: Option<Account>,
-    /// Whether the organization's Gateway has projects on (`projects_mode.rs`).
-    projects_mode: projects_mode::ProjectsMode,
+    /// Whether the organization's Gateway has projects on: its own model (`models/projects_mode.rs`).
+    projects_mode: Entity<crate::models::projects_mode::ProjectsMode>,
     terminal_identity: Option<crate::windows::retention::Identity>,
     /// This window has had an account before: a later sign-in (another Gateway or organization) may open the last
     /// place again, as a launch's first window does ([`last_place::landing`]).
@@ -866,6 +866,7 @@ impl Workspace {
         let model_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models"));
         let palette_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search or jump to…"));
         let library_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search titles and people"));
+        let projects_mode = cx.new(|_| crate::models::projects_mode::ProjectsMode::default());
         let mut subscriptions = vec![
             // Enter sends; Shift+Enter is a new line.
             cx.subscribe_in(
@@ -945,6 +946,8 @@ impl Workspace {
                 apply_kit_theme(Palette::is_dark(this.theme, window.appearance()), window, cx);
                 cx.notify();
             }),
+            // Projects on or off (`models/projects_mode.rs`): its parts redraw with the mode.
+            cx.observe(&projects_mode, |_, _, cx| cx.notify()),
         ];
         // A window that opens without the focus starts with a still caret.
         crate::motion::caret_follows_focus(window, cx);
@@ -1168,7 +1171,7 @@ impl Workspace {
             account_view_fixture: false,
             view: View::Chat,
             account: None,
-            projects_mode: Default::default(),
+            projects_mode,
             terminal_identity: None,
             had_account: false,
             team_presence: Default::default(),
@@ -2167,7 +2170,7 @@ impl Workspace {
         self.clear_navigation();
         self.settings.shell.positions.clear();
         self.leave_org();
-        self.projects_mode.forget();
+        self.projects_mode.update(cx, |mode, _| mode.forget());
         self.diff_comments.clear();
         self.replies.clear();
         self.forget_assistant();

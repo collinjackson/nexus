@@ -1775,7 +1775,11 @@ impl Workspace {
             )
             // A project's own choice (`projects_mode.rs`): greyed while projects are off. Cloud above still runs a
             // repository in the cloud in both modes.
-            .children((!plain).then(|| self.render_cloud_default_row(palette)).flatten())
+            .children(
+                (!plain)
+                    .then(|| super::projects_mode::cloud_default_row(self.project_cloud(cx), palette))
+                    .flatten(),
+            )
             .children(servers)
             .child(div().h(px(8.)))
             .child(
