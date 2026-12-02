@@ -721,11 +721,7 @@ impl Workspace {
         let reveal = if menu_open {
             super::folder_motion::Transition::settled(1.)
         } else {
-            self.sidebar
-                .project_hover_motion
-                .get(&project.id)
-                .copied()
-                .unwrap_or_default()
+            sb.project_hover_motion.get(&project.id).copied().unwrap_or_default()
         };
         let action_width = 46.;
         let actions = h_flex()
@@ -774,9 +770,8 @@ impl Workspace {
             .debug_selector(|| format!("plain-{}", project.id))
             .on_hover({
                 let id = project.id.clone();
-                cx.listener(move |this, hovered: &bool, _, cx| {
-                    this.sidebar
-                        .project_hover_motion
+                sb.on(move |sb, hovered: &bool, _, cx| {
+                    sb.project_hover_motion
                         .entry(id.clone())
                         .or_default()
                         .retarget(if *hovered { 1. } else { 0. }, crate::motion::UI);
