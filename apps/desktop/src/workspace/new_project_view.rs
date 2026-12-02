@@ -396,6 +396,24 @@ impl Workspace {
                     .debug_selector(|| "new-project-name-error".into()),
             );
         }
+        // Local mode: the project is its folder (design L-FOLDER). It follows the name until Choose… picks another.
+        if !self.projects_mode.mode().gateway() {
+            body = body
+                .child(label("Folder", None, palette))
+                .child(self.render_new_project_folder(dialog, busy, palette, cx));
+            if let Some(why) = dialog.folder_error.clone() {
+                body = body.child(
+                    line(
+                        "new-project-folder-error",
+                        Lucide::X,
+                        palette.status_failed,
+                        why,
+                        palette,
+                    )
+                    .debug_selector(|| "new-project-folder-error".into()),
+                );
+            }
+        }
         if !personal_org {
             let company = dialog.owner == Owner::Company;
             body = body.child(label("Belongs to", None, palette)).child(
@@ -458,6 +476,68 @@ impl Workspace {
             );
         }
         body.into_any_element()
+    }
+
+    /// Local mode's Folder field: the folder the project will be, home shown as `~`, and Choose… inside it.
+    fn render_new_project_folder(
+        &self,
+        dialog: &super::new_project::NewProject,
+        busy: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let shown: SharedString = self
+            .new_project_folder(cx)
+            .map(|folder| crate::paths::shown(&folder))
+            .unwrap_or_default()
+            .into();
+        h_flex()
+            .id("new-project-folder")
+            .debug_selector(|| "new-project-folder".into())
+            .h(px(36.))
+            .pl(px(10.))
+            .pr(px(4.))
+            .gap(px(8.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(if dialog.folder_error.is_some() {
+                palette.status_failed
+            } else {
+                palette.border
+            })
+            .bg(palette.background)
+            .child(glyph(Lucide::Folder, palette.icon).size(px(14.)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .truncate()
+                    .text_color(palette.secondary)
+                    .child(shown),
+            )
+            .child(
+                div()
+                    .id("new-project-folder-choose")
+                    .debug_selector(|| "new-project-folder-choose".into())
+                    .flex_none()
+                    .h(px(28.))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(palette.border)
+                    .text_size(px(12.5))
+                    .when(busy, |button| button.opacity(0.4))
+                    .when(!busy, |button| {
+                        button
+                            .cursor_pointer()
+                            .hover(|style| style.bg(palette.hover))
+                            .on_click(cx.listener(|this, _, _, cx| this.choose_new_project_folder(cx)))
+                    })
+                    .child("Choose…"),
+            )
+            .into_any_element()
     }
 
     fn render_new_project_repos(
@@ -1087,7 +1167,7 @@ impl Workspace {
     ) -> AnyElement {
         let here = self.can_make_project_here(cx);
         let note: SharedString = format!(
-            "{reason} On this computer a project keeps only its name: repositories and people wait for cloud projects."
+            "{reason} On this computer a project is its folder: repositories and people wait for cloud projects."
         )
         .into();
         v_flex()

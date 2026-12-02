@@ -14,7 +14,6 @@ use super::new_project::Picker;
 use super::project_import_run::{LOCAL_OFFER, Phase};
 use crate::gateway::Verb;
 use crate::project_create::Owner;
-use crate::project_groups::Home;
 use crate::project_import::Outcome;
 use crate::projects_mode::{Mode, PROBE_PATH};
 
@@ -127,37 +126,115 @@ fn the_dialog_opens_in_local_mode_with_create_off_and_the_reason(cx: &mut TestAp
     assert!(!drawn(cx, "project-new-offline"));
 }
 
+#[test]
+fn a_projects_folder_is_named_for_it_in_the_apps_projects_folder() {
+    use super::new_project::{default_project_folder, folder_name};
+    assert_eq!(folder_name("  Checkout "), "Checkout");
+    assert_eq!(
+        folder_name("web/app: v2"),
+        "web-app- v2",
+        "no separator splits the folder"
+    );
+    assert_eq!(folder_name(" .. "), "project");
+    assert_eq!(folder_name(""), "project");
+    let folder = default_project_folder("Checkout").expect("the app has a data folder");
+    assert!(folder.ends_with("projects/Checkout"), "{folder:?}");
+    assert!(
+        folder.starts_with(crate::paths::data_dir().unwrap()),
+        "inside the app's own data folder: {folder:?}"
+    );
+}
+
 #[gpui_kit::test]
-fn make_it_on_this_computer_makes_the_plain_project_and_a_chat_in_it(cx: &mut TestAppContext) {
+fn the_dialog_has_a_folder_that_follows_the_name_until_one_is_chosen(cx: &mut TestAppContext) {
     let (workspace, backend, cx) = fixture(cx);
-    local(&workspace, &backend, "local-here", Vec::new(), cx);
+    local(&workspace, &backend, "local-folder", Vec::new(), cx);
     open_dialog(&workspace, &backend, cx);
     workspace.read_with(cx, |workspace, cx| {
         assert!(!workspace.can_make_project_here(cx), "off until the name has text");
     });
+    type_name(&workspace, "Checkout", cx);
+    assert!(drawn(cx, "new-project-folder"), "Local mode shows the Folder field");
+    workspace.read_with(cx, |workspace, cx| {
+        assert_eq!(
+            workspace.new_project_folder(cx),
+            super::new_project::default_project_folder("Checkout")
+        );
+        assert!(workspace.can_make_project_here(cx));
+    });
+    // Choose… picks another folder; the name no longer moves it.
+    let chosen = crate::paths::test_root().join("chosen-folder");
+    workspace.update_in(cx, |workspace, _, cx| workspace.choose_new_project_folder(cx));
+    assert!(cx.did_prompt_for_paths(), "Choose… shows the folder picker");
+    let picked = chosen.clone();
+    cx.simulate_path_prompt_response(move |options| {
+        assert!(options.directories && !options.files && !options.multiple);
+        Some(vec![picked])
+    });
+    cx.run_until_parked();
+    type_name(&workspace, "Other name", cx);
+    workspace.read_with(cx, |workspace, cx| {
+        assert_eq!(workspace.new_project_folder(cx), Some(chosen));
+    });
+}
+
+#[gpui_kit::test]
+fn gateway_mode_has_no_folder_field(cx: &mut TestAppContext) {
+    let (workspace, backend, cx) = fixture(cx);
+    gateway(&workspace, &backend, "gw-no-folder", cx);
+    open_dialog(&workspace, &backend, cx);
+    type_name(&workspace, "Checkout", cx);
+    assert!(drawn(cx, "new-project"));
+    assert!(!drawn(cx, "new-project-folder"), "Gateway mode is unchanged");
+}
+
+#[gpui_kit::test]
+fn make_it_on_this_computer_adds_its_folder_as_a_code_project(cx: &mut TestAppContext) {
+    let (workspace, backend, cx) = fixture(cx);
+    local(&workspace, &backend, "local-here", Vec::new(), cx);
+    open_dialog(&workspace, &backend, cx);
     type_name(&workspace, "  Checkout ", cx);
+    // Without this build's runner nothing can be added: the dialog stays and says why, and no plain project is made.
+    workspace.update_in(cx, |workspace, window, cx| workspace.make_project_here(window, cx));
+    cx.run_until_parked();
+    workspace.read_with(cx, |workspace, _| {
+        let dialog = workspace.new_project.as_ref().expect("the dialog stays");
+        assert!(dialog.folder_error.is_some(), "it says why");
+        assert!(workspace.groups.groups.projects.is_empty(), "no plain project");
+    });
+    // With the runner, the folder is made and added as a project; nothing goes to the Gateway.
+    let data = crate::paths::test_root().join(format!("runner-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&data).unwrap();
+    let scope = workspace.read_with(cx, |workspace, _| workspace.code_scope.clone().unwrap_or_default());
+    let (runner, mut events) = crate::code_run::test_runner(data, &scope);
+    workspace.update(cx, |workspace, _| workspace.runner = Some(std::rc::Rc::new(runner)));
+    let folder = workspace
+        .read_with(cx, |workspace, cx| workspace.new_project_folder(cx))
+        .expect("a folder");
     let from = backend.sent().len();
     workspace.update_in(cx, |workspace, window, cx| workspace.make_project_here(window, cx));
     cx.run_until_parked();
     assert_no_project_calls(&backend, from);
+    assert!(folder.is_dir(), "the folder was made: {folder:?}");
     workspace.read_with(cx, |workspace, _| {
         assert!(workspace.new_project.is_none(), "the dialog closed");
-        let made: Vec<_> = workspace
-            .groups
-            .groups
-            .projects
-            .iter()
-            .map(|project| project.name.as_str())
-            .collect();
-        assert_eq!(made, ["Checkout"], "a plain project by the name, trimmed");
-        let id = workspace.groups.groups.projects[0].id.clone();
-        assert_eq!(
-            workspace.groups.pending,
-            Some(Home::Plain(id)),
-            "the next chat goes in it"
-        );
+        assert!(workspace.groups.groups.projects.is_empty(), "not a plain project");
     });
-    assert!(!drawn(cx, "new-project"));
+    // The runner answers on its own thread: wait for it without the test scheduler.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let event = loop {
+        match events.try_next() {
+            Ok(Some(event @ crate::code_run::CodeEvent::ProjectAdded { .. })) => break event,
+            Ok(Some(crate::code_run::CodeEvent::ProjectAddFailed { error, .. })) => panic!("refused: {error}"),
+            Ok(Some(_)) => continue,
+            _ if std::time::Instant::now() > deadline => panic!("no project was added"),
+            _ => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
+    };
+    let crate::code_run::CodeEvent::ProjectAdded { origin, .. } = &event else {
+        unreachable!()
+    };
+    assert_eq!(*origin, Some(workspace.entity_id()), "added for this window");
 }
 
 #[gpui_kit::test]
@@ -290,9 +367,10 @@ fn local_to_gateway_and_back_loses_nothing(cx: &mut TestAppContext) {
     let (workspace, backend, cx) = fixture(cx);
     local(&workspace, &backend, "local-switch", computer(), cx);
     answer(&backend, "/v1/github/repositories", Ok(linked()), cx);
-    open_dialog(&workspace, &backend, cx);
-    type_name(&workspace, "Notes", cx);
-    workspace.update_in(cx, |workspace, window, cx| workspace.make_project_here(window, cx));
+    // A plain project made before (the old name field): it outlives both switches.
+    workspace.update_in(cx, |workspace, _, _| {
+        workspace.groups.groups.add("Notes", 1);
+    });
     workspace.update_in(cx, |workspace, _, cx| workspace.dismiss_import_offer(cx));
     cx.run_until_parked();
     let kept = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
@@ -392,8 +470,10 @@ fn local_mode_never_reads_projects_or_writes(cx: &mut TestAppContext) {
     assert!(drawn(cx, "new-project"));
     workspace.update_in(cx, |workspace, window, cx| workspace.submit_new_project(window, cx));
     cx.run_until_parked();
+    // Make it on this computer adds a folder on this computer only (no runner here, so it says why and stays).
     workspace.update_in(cx, |workspace, window, cx| workspace.make_project_here(window, cx));
     cx.run_until_parked();
+    workspace.update_in(cx, |workspace, window, cx| workspace.close_new_project(window, cx));
     workspace.update_in(cx, |workspace, _, cx| {
         workspace.open_overlay(super::overlay::Overlay::LocalHeadMenu);
         cx.notify();

@@ -1,8 +1,9 @@
 //! New project: one dialog with a name, Acme or Only me, the organization's linked repositories, and people and teams.
 //! It opens from the "+" by Projects and from the palette, in both modes. Saving is the project store's
 //! (`project_writes.rs`); the dialog shows its steps and what is missing. In Local mode the dialog reads the same lists
-//! but Create is off, with the unavailable line: "Make it on this computer" saves a plain project from the name only
-//! (`project_groups.rs`) and opens a chat in it. Local mode never sends a project write.
+//! but Create is off, with the unavailable line, and a Folder field: "Make it on this computer" adds that folder as a
+//! Code project (as Open a folder does) and opens a new session in it with the full home. Local mode never sends a
+//! project write.
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
@@ -46,9 +47,36 @@ pub(super) struct NewProject {
     pub teams: Load<Vec<Candidate>>,
     /// When the dialog opened: its fade-in counts from here (`dialog_reveal`).
     pub opened: std::time::Instant,
+    /// Local mode: the folder the person chose with Choose…. Until then the folder follows the name
+    /// (`default_project_folder`).
+    pub chosen_folder: Option<std::path::PathBuf>,
+    /// Local mode: why the folder could not be made, under the Folder field.
+    pub folder_error: Option<SharedString>,
     restore: Option<FocusHandle>,
     _tasks: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// A folder name from a project's name: path separators and the other characters a folder can't hold become "-", and
+/// a name with nothing left is "project".
+pub(super) fn folder_name(name: &str) -> String {
+    let safe: String = name
+        .trim()
+        .chars()
+        .map(|c| if matches!(c, '/' | '\\' | ':' | '\0') { '-' } else { c })
+        .collect();
+    let safe = safe.trim().to_string();
+    if safe.is_empty() || safe.chars().all(|c| c == '.') {
+        "project".into()
+    } else {
+        safe
+    }
+}
+
+/// Where "Make it on this computer" puts a project by default: a folder named for it in the app's own projects folder
+/// (`<data dir>/projects/<name>`). The folder's name is the project's name, as Open a folder names it.
+pub(super) fn default_project_folder(name: &str) -> Option<std::path::PathBuf> {
+    crate::paths::data_dir().map(|data| data.join("projects").join(folder_name(name)))
 }
 
 impl NewProject {
@@ -127,6 +155,8 @@ impl Workspace {
             people: Load::Loading,
             teams: Load::Loading,
             opened: cx.background_executor().now(),
+            chosen_folder: None,
+            folder_error: None,
             restore,
             _tasks: tasks,
             _subscriptions: subscriptions,
@@ -376,31 +406,81 @@ impl Workspace {
         self.start_create(draft, cx);
     }
 
-    /// Whether "Make it on this computer" is on: Local mode, and the name has text.
+    /// Whether "Make it on this computer" is on: Local mode, the name has text, and there is a folder for it.
     pub(super) fn can_make_project_here(&self, cx: &App) -> bool {
         !self.projects_mode.mode().gateway()
             && self
                 .new_project
                 .as_ref()
                 .is_some_and(|dialog| !dialog.name.read(cx).value().trim().is_empty())
+            && self.new_project_folder(cx).is_some()
     }
 
-    /// "Make it on this computer": a plain project by the dialog's name, and a chat in it, as the name field made them.
-    /// Repositories, the owner and people do not apply to a plain project; nothing is sent.
+    /// Local mode: the new project's folder. The one chosen with Choose…, else one named for the project in the app's
+    /// projects folder (`default_project_folder`).
+    pub(super) fn new_project_folder(&self, cx: &App) -> Option<std::path::PathBuf> {
+        let dialog = self.new_project.as_ref()?;
+        dialog
+            .chosen_folder
+            .clone()
+            .or_else(|| default_project_folder(dialog.name.read(cx).value().as_ref()))
+    }
+
+    /// Choose…: the system's folder picker. The folder picked is the project's, and the name no longer moves it.
+    pub(super) fn choose_new_project_folder(&mut self, cx: &mut Context<Self>) {
+        let picked = super::project_dialog::pick_project_folder(cx);
+        cx.spawn(async move |this, cx| {
+            let picked = picked.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(dialog) = this.new_project.as_mut() else {
+                    return;
+                };
+                match picked {
+                    Ok(Some(path)) => {
+                        dialog.chosen_folder = Some(path);
+                        dialog.folder_error = None;
+                    }
+                    Ok(None) => {}
+                    Err(error) => dialog.folder_error = Some(error.into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// "Make it on this computer": a Code project in its folder, as Open a folder makes one. The folder is made if it
+    /// is new; the project is added (`CodeRunner::add_project`), and its added event opens a new session in it with the
+    /// full home. Repositories, the owner and people wait for cloud projects; nothing is sent to the Gateway. A folder
+    /// that can't be made keeps the dialog open and says why.
     pub(super) fn make_project_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_make_project_here(cx) || self.account_gateway().is_none() {
             return;
         }
-        let Some(dialog) = self.new_project.take() else {
+        let Some(folder) = self.new_project_folder(cx) else {
             return;
         };
-        let name = dialog.name.read(cx).value().trim().to_string();
-        if let Some(restore) = dialog.restore {
-            restore.focus(window, cx);
+        let refuse = |this: &mut Self, why: SharedString, cx: &mut Context<Self>| {
+            if let Some(dialog) = this.new_project.as_mut() {
+                dialog.folder_error = Some(why);
+            }
+            cx.notify();
+        };
+        if !self.project_scope_ready() {
+            return refuse(self, "Wait for the workspace to open, then try again.".into(), cx);
         }
-        if let Some(id) = self.groups.groups.add(&name, crate::code::now_ms()) {
-            self.save_groups();
-            self.new_chat_in(id, window, cx);
+        let Some(runner) = self.runner.clone() else {
+            let why = self.read_only_note();
+            return refuse(self, why, cx);
+        };
+        if let Err(error) = std::fs::create_dir_all(&folder) {
+            return refuse(self, format!("The folder could not be made: {error}").into(), cx);
+        }
+        runner.add_project(folder, Some(cx.entity_id()));
+        if let Some(dialog) = self.new_project.take()
+            && let Some(restore) = dialog.restore
+        {
+            restore.focus(window, cx);
         }
         cx.notify();
     }
