@@ -1,5 +1,6 @@
-//! The window's own state for its projects, held by `Workspace` as one field: a Gateway project's name being edited in
-//! its row (`gateway_rows.rs`), and the project page over the main area (`project_page/`).
+//! The window's own state for its projects, held by `OrgScope` (`org_scope.rs`): a Gateway project's name being edited
+//! in its row (`gateway_rows.rs`), and the project page over the main area (`project_page/`). `leave_org` replaces it,
+//! so nothing of the old organization's projects stays open.
 //!
 //! The page takes the main area until Esc, its X, or another view: then the view under it shows again, as it was. The
 //! window opens it from a project menu's Members, Setup and Secrets, and from a row's status chip (`projects_mode.rs`,

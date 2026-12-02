@@ -18,6 +18,7 @@ use super::project_import_run::{ImportEvent, ImportSheet};
 use super::project_import_view::{
     OnClick, gap_line, local_head, local_head_menu, local_offer_foot, local_projects_more, offer_card,
 };
+use super::sidebar::Sidebar;
 use super::sidebar::{ROW, ROW_TEXT, hint, note, small_button};
 use super::{SettingsSection, View, Workspace, glyph};
 use crate::code;
@@ -122,7 +123,7 @@ impl Workspace {
     /// Pin or unpin Gateway project `id` on this computer (`gateway_groups.rs`).
     pub(super) fn pin_gateway_project(&mut self, id: &str, pinned: bool, cx: &mut Context<Self>) {
         self.overlay.close_project_menu();
-        self.projects_mode.update(cx, |mode, _| mode.clear_errors());
+        self.org_scope.projects_mode.update(cx, |mode, _| mode.clear_errors());
         self.groups.groups.set_gateway_pin(id, pinned);
         self.save_groups();
         cx.notify();
@@ -132,7 +133,7 @@ impl Workspace {
     /// this computer" meanwhile. Show brings it back.
     pub(super) fn hide_gateway_project(&mut self, id: &str, hidden: bool, cx: &mut Context<Self>) {
         self.overlay.close_project_menu();
-        self.projects_mode.update(cx, |mode, _| mode.clear_errors());
+        self.org_scope.projects_mode.update(cx, |mode, _| mode.clear_errors());
         self.groups.groups.set_gateway_hidden(id, hidden);
         self.save_groups();
         cx.notify();
@@ -172,7 +173,7 @@ impl Workspace {
     /// the old one.
     pub(super) fn begin_project_rename(&mut self, lead: &str, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay.close_project_menu();
-        self.projects_mode.update(cx, |mode, _| mode.clear_errors());
+        self.org_scope.projects_mode.update(cx, |mode, _| mode.clear_errors());
         if self.projects_offline(cx) {
             return;
         }
@@ -184,7 +185,7 @@ impl Workspace {
         let subscription = cx.subscribe_in(&input, window, |this, state, event: &InputEvent, _, cx| match event {
             InputEvent::PressEnter { .. } => {
                 let name = state.read(cx).value().to_string();
-                if let Some(renaming) = this.project_ui.renaming.take()
+                if let Some(renaming) = this.org_scope.project_ui.renaming.take()
                     && let Some(id) = super::gateway_groups::gateway_id(&renaming.id)
                 {
                     this.rename_gateway_project(id, name, cx);
@@ -192,13 +193,13 @@ impl Workspace {
                 cx.notify();
             }
             InputEvent::Blur => {
-                this.project_ui.renaming = None;
+                this.org_scope.project_ui.renaming = None;
                 cx.notify();
             }
             _ => {}
         });
         input.update(cx, |state, cx| state.focus(window, cx));
-        self.project_ui.renaming = Some(super::gateway_rows::ProjectRenaming {
+        self.org_scope.project_ui.renaming = Some(super::gateway_rows::ProjectRenaming {
             id: lead.to_string(),
             input,
             _subscription: subscription,
@@ -410,7 +411,11 @@ impl Workspace {
                 .map(|repos| repos.iter().map(|repo| repo.name.clone()).collect())
                 .map_err(Clone::clone)
         });
-        let (who, mode, gateway) = (self.project_who(), self.projects_mode.clone(), self.projects_gateway());
+        let (who, mode, gateway) = (
+            self.project_who(),
+            self.org_scope.projects_mode.clone(),
+            self.projects_gateway(),
+        );
         let dialog = cx.new(|cx| NewProjectDialog::new(who, seen, mode, gateway, window, cx));
         let subscription = cx.subscribe_in(&dialog, window, |this, dialog, event: &DialogEvent, window, cx| {
             match event {
@@ -469,9 +474,11 @@ impl Workspace {
     /// Show a made project: its group unfolds and is the one picked.
     pub(super) fn open_made_project(&mut self, id: &str, cx: &mut Context<Self>) {
         let lead = format!("{GATEWAY_KEY}{id}");
-        self.projects_mode
+        self.org_scope
+            .projects_mode
             .update(cx, |mode, _| mode.set_made(Some(lead.clone())));
-        self.fold_project(&lead, false, cx);
+        self.sidebar
+            .edit(cx, |sidebar, cx| sidebar.fold_project(&lead, false, cx));
         cx.notify();
     }
 
@@ -484,7 +491,7 @@ impl Workspace {
                 .map(|path| crate::pages::desktop_app::tilde(&path.to_string_lossy()))
         };
         // Local mode has no Gateway list: no project holds a repository, and no folder is in a group.
-        if !self.projects_mode.read(cx).mode().gateway() {
+        if !self.org_scope.projects_mode.read(cx).mode().gateway() {
             return Inputs::local(&self.projects, &self.groups.groups.projects, self.org_shown(), &path);
         }
         self.gateway_view(cx)
@@ -495,11 +502,15 @@ impl Workspace {
     /// Open Import's sheet (`project_import_run.rs`), in both modes; Local mode's has Import off.
     pub(super) fn open_import_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay.close_local_head_menu();
-        let Some(scope) = self.projects_mode.read(cx).scope().map(str::to_string) else {
+        let Some(scope) = self.org_scope.projects_mode.read(cx).scope().map(str::to_string) else {
             return;
         };
         let inputs = self.import_inputs(true, cx);
-        let (personal_org, mode, gateway) = (self.personal_org(), self.projects_mode.clone(), self.projects_gateway());
+        let (personal_org, mode, gateway) = (
+            self.personal_org(),
+            self.org_scope.projects_mode.clone(),
+            self.projects_gateway(),
+        );
         let sheet = cx.new(|cx| ImportSheet::new(scope.clone(), inputs, personal_org, mode, gateway, window, cx));
         let subscription = cx.subscribe(&sheet, move |this, _, event: &ImportEvent, cx| {
             match event {
@@ -527,7 +538,7 @@ impl Workspace {
     /// How many projects here the one-time offer says can join: online, not dismissed for this account and mode
     /// (`ProjectsMode::offer_scope`), and the linked repositories read (once per account). None: no offer.
     fn import_offer(&self, cx: &App) -> Option<usize> {
-        let mode = self.projects_mode.read(cx);
+        let mode = self.org_scope.projects_mode.read(cx);
         let scope = mode.offer_scope()?;
         if mode.offline() || self.groups.import_sheet.is_some() || self.groups.groups.import_dismissed(&scope) {
             return None;
@@ -540,12 +551,14 @@ impl Workspace {
     /// Not now: the offer goes for this organization, account and mode. The ⋯ by "On this computer" (by Projects in
     /// Local mode) still opens the sheet.
     pub(super) fn dismiss_import_offer(&mut self, cx: &mut Context<Self>) {
-        let Some(scope) = self.projects_mode.read(cx).offer_scope() else {
+        let Some(scope) = self.org_scope.projects_mode.read(cx).offer_scope() else {
             return;
         };
         self.groups.groups.dismiss_import(&scope);
         self.save_groups();
-        self.projects_mode.update(cx, |mode, cx| mode.show_import_hint(cx));
+        self.org_scope
+            .projects_mode
+            .update(cx, |mode, cx| mode.show_import_hint(cx));
         cx.notify();
     }
 
@@ -553,14 +566,14 @@ impl Workspace {
     pub(super) fn render_local_head(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let menu = self.render_import_menu(palette, cx);
         let offer = self.render_offer_card(palette, cx);
-        let hint = self.projects_mode.read(cx).import_hint();
+        let hint = self.org_scope.projects_mode.read(cx).import_hint();
         local_head(menu, self.on_import_more(cx), hint, offer, palette)
     }
 
     /// Local mode (design `pag_efI7bKnKBTc3`, L-MENU): the Projects head's ⋯, left of its +, with Gateway mode's menu.
     /// None in Gateway mode, which has the "On this computer" head instead.
     pub(super) fn render_local_projects_more(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.projects_mode.read(cx).mode().gateway() || self.account_gateway().is_none() {
+        if self.org_scope.projects_mode.read(cx).mode().gateway() || self.account_gateway().is_none() {
             return None;
         }
         let menu = self.render_import_menu(palette, cx);
@@ -569,7 +582,7 @@ impl Workspace {
 
     /// Local mode (L-OFFER): the offer and the line after Not now, at the foot of Projects, so no row moves.
     pub(super) fn render_local_offer_foot(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let mode = self.projects_mode.read(cx);
+        let mode = self.org_scope.projects_mode.read(cx);
         if mode.mode().gateway() {
             return None;
         }
@@ -625,7 +638,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let id = gateway_id(&lead.id).filter(|_| gateway)?.to_string();
-        let mode = self.projects_mode.read(cx);
+        let mode = self.org_scope.projects_mode.read(cx);
         let (text, running) = mode.gap_line(&id)?;
         let offline = mode.offline();
         let retry = id.clone();
@@ -692,6 +705,7 @@ impl Workspace {
     /// outside a search, lets the person drag it to another place in the list (`project_drag.rs`).
     pub(super) fn render_plain_project(
         &self,
+        sb: &Sidebar,
         project: &project_groups::PlainProject,
         slot: Option<super::project_drag::ProjectSlot>,
         now: i64,
@@ -707,11 +721,7 @@ impl Workspace {
         let reveal = if menu_open {
             super::folder_motion::Transition::settled(1.)
         } else {
-            self.sidebar
-                .project_hover_motion
-                .get(&project.id)
-                .copied()
-                .unwrap_or_default()
+            sb.project_hover_motion.get(&project.id).copied().unwrap_or_default()
         };
         let action_width = 46.;
         let actions = h_flex()
@@ -760,9 +770,8 @@ impl Workspace {
             .debug_selector(|| format!("plain-{}", project.id))
             .on_hover({
                 let id = project.id.clone();
-                cx.listener(move |this, hovered: &bool, _, cx| {
-                    this.sidebar
-                        .project_hover_motion
+                sb.on(move |sb, hovered: &bool, _, cx| {
+                    sb.project_hover_motion
                         .entry(id.clone())
                         .or_default()
                         .retarget(if *hovered { 1. } else { 0. }, crate::motion::UI);
@@ -842,7 +851,7 @@ impl Workspace {
         } else {
             chats
                 .iter()
-                .map(|chat| self.render_filed_chat(chat, now, palette, cx))
+                .map(|chat| self.render_filed_chat(sb, chat, now, palette, cx))
                 .collect()
         };
         let head = match &slot {
@@ -857,7 +866,7 @@ impl Workspace {
             })
             .into_any_element();
         match slot {
-            Some(slot) => self.project_drop_target(block, slot, palette, cx),
+            Some(slot) => self.project_drop_target(sb, block, slot, palette, cx),
             None => block,
         }
     }
@@ -909,6 +918,7 @@ impl Workspace {
     /// A chat inside a project: the chat's row, set in under the project's name as a Code session's row is.
     pub(super) fn render_filed_chat(
         &self,
+        sb: &Sidebar,
         chat: &SessionSummary,
         now: i64,
         palette: Palette,
@@ -916,7 +926,7 @@ impl Workspace {
     ) -> AnyElement {
         div()
             .pl(px(super::sidebar::SESSION_INDENT - 8.))
-            .child(self.render_chat_row(chat, false, now, palette, cx))
+            .child(self.render_chat_row(sb, chat, false, now, palette, cx))
             .into_any_element()
     }
 

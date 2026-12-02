@@ -67,7 +67,7 @@ fn open(workspace: &Entity<Workspace>, row: &str, tab: Tab, cx: &mut VisualTestC
     });
     cx.run_until_parked();
     workspace.read_with(cx, |workspace, _| {
-        workspace.project_ui.page().expect("the page").clone()
+        workspace.org_scope.project_ui.page().expect("the page").clone()
     })
 }
 
@@ -151,7 +151,7 @@ fn a_local_page_closes_when_projects_come_on(cx: &mut TestAppContext) {
     cx.run_until_parked();
     answer(&backend, PROBE_PATH, Ok(seeded()), cx);
     assert!(!drawn(cx, "project-page"), "the Local page's line no longer holds");
-    let open = workspace.read_with(cx, |workspace, _| workspace.project_ui.page().is_some());
+    let open = workspace.read_with(cx, |workspace, _| workspace.org_scope.project_ui.page().is_some());
     assert!(!open);
 }
 
@@ -170,7 +170,14 @@ fn members_fail_alone_and_retry(cx: &mut TestAppContext) {
         "offline, it still says it didn't load"
     );
     let offline = workspace.read_with(cx, |workspace, cx| {
-        workspace.projects_mode.read(cx).page("web").unwrap().members.offline
+        workspace
+            .org_scope
+            .projects_mode
+            .read(cx)
+            .page("web")
+            .unwrap()
+            .members
+            .offline
     });
     assert!(offline);
 }
@@ -351,7 +358,7 @@ fn an_answer_for_another_account_is_dropped(cx: &mut TestAppContext) {
         "the old read is dropped, so its answer changes nothing"
     );
     let page = workspace.read_with(cx, |workspace, cx| {
-        workspace.projects_mode.read(cx).page("web").is_some()
+        workspace.org_scope.projects_mode.read(cx).page("web").is_some()
     });
     assert!(!page, "nothing of Acme's project shows for Globex");
 }
@@ -524,7 +531,9 @@ fn a_new_setup_version_starts_a_check_and_the_status_follows(cx: &mut TestAppCon
         cx,
     );
     assert_eq!(saved.body, Some(json!({"script": "pnpm i\npnpm test"})));
-    let status = workspace.read_with(cx, |workspace, cx| workspace.projects_mode.read(cx).setup_status("web"));
+    let status = workspace.read_with(cx, |workspace, cx| {
+        workspace.org_scope.projects_mode.read(cx).setup_status("web")
+    });
     assert_eq!(status, Some(SetupStatus::Verifying));
     assert!(waits(&backend, &setup("web")), "the status is read again");
     // Check again.
@@ -591,7 +600,11 @@ fn the_four_chips_show_and_a_folded_project_keeps_failed(cx: &mut TestAppContext
     ] {
         assert!(drawn(cx, selector), "{selector} draws");
     }
-    workspace.update(cx, |workspace, cx| workspace.fold_project("gw:checkout", true, cx));
+    workspace.update(cx, |workspace, cx| {
+        workspace
+            .sidebar
+            .edit(cx, |sidebar, cx| sidebar.fold_project("gw:checkout", true, cx))
+    });
     assert!(
         drawn(cx, "project-status-failed"),
         "the chip sits on the head, so folding keeps it"
@@ -603,7 +616,7 @@ fn the_four_chips_show_and_a_folded_project_keeps_failed(cx: &mut TestAppContext
     cx.update(|window, cx| (link.open)(Tab::Setup, window, cx));
     cx.run_until_parked();
     let tab = workspace.read_with(cx, |workspace, cx| {
-        workspace.project_ui.page().map(|page| page.read(cx).tab)
+        workspace.org_scope.project_ui.page().map(|page| page.read(cx).tab)
     });
     assert_eq!(tab, Some(Tab::Setup));
     let tip = super::projects_mode::chip_tip(&Setup {
