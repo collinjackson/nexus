@@ -233,18 +233,16 @@ pub fn refusal(error: &Error) -> String {
         };
     };
     let line = match (status, code.as_str()) {
-        (409, "github_connection_required") => {
-            "Connect GitHub in Nexus first: the cloud machine clones the project's repositories with it."
-        }
+        (409, "github_connection_required") => "Connect GitHub in Nexus first, so the cloud can clone the project.",
         (409, "project_archived") => "This project is archived, so it can't start cloud sessions.",
         (409, "project_has_no_repos") => "This project has no repositories yet. Add one on its page first.",
         (409, "repo_setup_unavailable") => "This project's setup can't run in the cloud yet.",
         (400, "payer_unsupported") => {
-            "Cloud sessions on this Nexus run on Nexus credits only. Pick Nexus credits in the model menu."
+            "This Nexus runs cloud sessions on Nexus credits only. Pick them in the model menu."
         }
         (400, "project_id_unsupported") => "Projects are off on this Nexus, so the session can't start from one.",
         (400, "invalid_agent") | (400, "model_required") | (400, "invalid_model") => {
-            "This agent or model can't run in a cloud session. Pick another in the model menu."
+            "This agent or model can't run in the cloud. Pick another in the model menu."
         }
         (429, "cloud_daily_starts") => "You reached today's limit of cloud starts.",
         (429, "cloud_machine_limit") => "You have as many cloud machines as your plan allows. End one first.",

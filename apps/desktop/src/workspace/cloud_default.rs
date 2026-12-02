@@ -258,7 +258,7 @@ impl Workspace {
             // The message follows the session here: drafts are kept per place.
             self.carry_draft(|this, _, _| this.run_here_after_refusal(), window, cx);
         }
-        self.composer_note = Some(format!("{line} Your message is back here, set to run on this computer.").into());
+        self.composer_note = Some(format!("{line} It runs here now.").into());
         cx.notify();
     }
 

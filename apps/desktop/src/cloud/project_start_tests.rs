@@ -87,6 +87,14 @@ fn every_refusal_says_why_in_words() {
         let line = refusal(&error);
         assert!(line.contains(says), "{error:?} said {line:?}");
         assert!(!line.contains("raw"), "{error:?}: Gateway's raw text stays out");
+        // The composer's note row does not wrap: with " It runs here now." the line fits New session's width.
+        assert!(
+            line.chars().count() <= 85,
+            "{error:?}: {line:?} is too long for the note row"
+        );
+    }
+    for line in [NOT_STARTED, FILES_FIRST] {
+        assert!(line.chars().count() <= 85, "{line:?} is too long for the note row");
     }
 }
 

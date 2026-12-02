@@ -96,6 +96,8 @@ fn chip(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<Str
 
 #[gpui_kit::test]
 fn a_cloud_ready_project_starts_in_the_cloud_with_no_choice(cx: &mut TestAppContext) {
+    // A fixed agent catalog: New session reads none from the code thread.
+    let _agents = crate::code_run::fixture_agents(Vec::new());
     let (workspace, backend, cx) = window(cx);
     gateway_ready(&workspace, &backend, "ok", "unknown", cx);
     open_in(&workspace, "f-web", cx);
@@ -128,6 +130,8 @@ fn each_status_but_ready_runs_here(cx: &mut TestAppContext) {
         ("verifying", Why::NotReady),
         ("failed", Why::NotReady),
     ] {
+        // A fixed agent catalog: New session reads none from the code thread.
+        let _agents = crate::code_run::fixture_agents(Vec::new());
         let (workspace, backend, cx) = window(cx);
         gateway_ready(&workspace, &backend, "ok", state, cx);
         open_in(&workspace, "f-pay", cx);
@@ -145,6 +149,8 @@ fn each_status_but_ready_runs_here(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_default_flips_when_the_setup_is_checked(cx: &mut TestAppContext) {
+    // A fixed agent catalog: New session reads none from the code thread.
+    let _agents = crate::code_run::fixture_agents(Vec::new());
     let (workspace, backend, cx) = window(cx);
     gateway_ready(&workspace, &backend, "verifying", "unknown", cx);
     open_in(&workspace, "f-web", cx);
@@ -175,6 +181,8 @@ fn the_default_flips_when_the_setup_is_checked(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_pick_is_kept_only_when_it_changes_the_default(cx: &mut TestAppContext) {
+    // A fixed agent catalog: New session reads none from the code thread.
+    let _agents = crate::code_run::fixture_agents(Vec::new());
     let (workspace, backend, cx) = window(cx);
     gateway_ready(&workspace, &backend, "ok", "unknown", cx);
     // "This computer" in a project whose default is already here: nothing kept.
@@ -218,6 +226,8 @@ fn a_pick_is_kept_only_when_it_changes_the_default(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_repository_start_stays_as_it_was_with_projects_on(cx: &mut TestAppContext) {
+    // A fixed agent catalog: New session reads none from the code thread.
+    let _agents = crate::code_run::fixture_agents(Vec::new());
     let (workspace, backend, cx) = window(cx);
     gateway_ready(&workspace, &backend, "ok", "ok", cx);
     // acme/notes is in no project: Cloud runs the repository alone, on /v1/cloud/machines.
@@ -250,6 +260,8 @@ fn a_repository_start_stays_as_it_was_with_projects_on(cx: &mut TestAppContext) 
 
 #[gpui_kit::test]
 fn local_mode_makes_no_project_start_and_no_project_call(cx: &mut TestAppContext) {
+    // A fixed agent catalog: New session reads none from the code thread.
+    let _agents = crate::code_run::fixture_agents(Vec::new());
     let (workspace, backend, cx) = window(cx);
     workspace.update(cx, |workspace, _| workspace.projects = folders());
     crate::projects_mode::save(&scope("solo", "p1"), Mode::Local).unwrap();
@@ -280,6 +292,8 @@ fn local_mode_makes_no_project_start_and_no_project_call(cx: &mut TestAppContext
 
 #[gpui_kit::test]
 fn a_refused_start_comes_back_here_with_the_message(cx: &mut TestAppContext) {
+    // A fixed agent catalog: New session reads none from the code thread.
+    let _agents = crate::code_run::fixture_agents(Vec::new());
     let (workspace, backend, cx) = window(cx);
     gateway_ready(&workspace, &backend, "ok", "unknown", cx);
     open_in(&workspace, "f-web", cx);
@@ -320,6 +334,8 @@ fn a_refused_start_comes_back_here_with_the_message(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_project_session_shows_in_its_project_and_is_not_local(cx: &mut TestAppContext) {
+    // A fixed agent catalog: New session reads none from the code thread.
+    let _agents = crate::code_run::fixture_agents(Vec::new());
     let (workspace, backend, cx) = window(cx);
     gateway_ready(&workspace, &backend, "ok", "ok", cx);
     // acme/shared-ui is in both projects: by its repository the machine has no group.
