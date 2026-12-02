@@ -156,6 +156,7 @@ pub fn session_changed(client: Option<Client>) {
 #[derive(Debug, Clone)]
 pub struct CloudStart {
     pub request_id: String,
+    /// The repository to clone; empty for a session with no project, which starts on an empty workspace.
     pub repo: String,
     pub new: NewSession,
     pub waiting: Waiting,
@@ -166,6 +167,11 @@ pub struct CloudStart {
 }
 
 impl CloudStart {
+    /// The repository to clone, if the session has a project.
+    pub fn repo_url(&self) -> Option<&str> {
+        Some(self.repo.as_str()).filter(|repo| !repo.trim().is_empty())
+    }
+
     /// The session's id: a repository start's names its machine at Gateway too. A project start's is the one Gateway
     /// gave it on its machine, once known.
     pub fn session_id(&self) -> String {
@@ -313,7 +319,10 @@ pub async fn start_session(
     let id = start.session_id();
     let mut clock = StartClock::new(&id);
     let title = words::session_title(&start.new.text);
-    let machine = match cloud.create_for(&id, &title, Some(&start.repo)).await {
+    // A session with no project asks for a machine with no repository: Gateway starts it from its base image and sets
+    // nothing up at boot (`repo` is only a hint there), and the project step below makes the empty workspace.
+    let repo = start.repo_url();
+    let machine = match cloud.create_for(&id, &title, repo).await {
         Ok(made) => made.machine.id,
         Err(error) => return Err(refusal(error, || cloud.sync()).await),
     };
@@ -338,6 +347,15 @@ pub async fn start_session(
         Some(project) => {
             clock.lap("project-there");
             project.id
+        }
+        // No project: an empty workspace (`~/nexus`), nothing cloned.
+        None if repo.is_none() => {
+            let made = answer(machines, &machine, "wb_project_default", json!({})).await?;
+            let project = serde_json::from_value::<Project>(made)
+                .map(|project| project.id)
+                .map_err(|error| format!("The machine's answer to wb_project_default: {error}"))?;
+            clock.lap("project-empty");
+            project
         }
         None => match attach_setup(machines, &machine, start).await? {
             Some(project) => {

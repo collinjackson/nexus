@@ -202,7 +202,7 @@ impl Workspace {
             self.save_groups();
         }
         self.cloud_ui.run_picked = false;
-        self.leave_plain(window, cx);
+        self.leave_plain();
         // Applied afresh, on the project's own repository.
         self.cloud_ui.on = false;
         self.follow_cloud_default(window, cx);
