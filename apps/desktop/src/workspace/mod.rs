@@ -49,6 +49,8 @@ mod launch_motion;
 mod live_chat;
 mod missing_dialog;
 mod new_project;
+mod new_project_people;
+mod new_project_people_view;
 #[cfg(test)]
 mod new_project_tests;
 mod new_project_view;

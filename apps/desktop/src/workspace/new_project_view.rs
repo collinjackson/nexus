@@ -12,7 +12,7 @@ use gpui_kit::*;
 use super::glyph;
 use super::new_project::{Load, NewProjectDialog, Picker};
 use super::project_dialog::view::project_button;
-use crate::models::project_create::{Access, Candidate, LinkedRepo, MemberRole, Owner, Step, listed_in};
+use crate::models::project_create::{Access, LinkedRepo, Owner, Step, listed_in};
 use crate::models::project_writes::StepState;
 use crate::motion;
 use crate::pages::PageId;
@@ -179,11 +179,11 @@ fn segment(id: &'static str, icon: Lucide, text: SharedString, on: bool, palette
 }
 
 /// A picker's box under its field: its search, its rows, and a quiet foot.
-fn picker_box(
+pub(super) fn picker_box(
     id: &'static str,
     search: AnyElement,
     rows: Vec<AnyElement>,
-    foot: Option<SharedString>,
+    foot: Option<AnyElement>,
     palette: Palette,
 ) -> Stateful<Div> {
     v_flex()
@@ -246,7 +246,7 @@ pub(super) fn checkbox(on: bool, enabled: bool, palette: Palette) -> Div {
 }
 
 /// A list row inside a picker.
-fn pick_row(id: impl Into<ElementId>, palette: Palette) -> Stateful<Div> {
+pub(super) fn pick_row(id: impl Into<ElementId>, palette: Palette) -> Stateful<Div> {
     h_flex()
         .id(id)
         .min_h(px(36.))
@@ -258,7 +258,7 @@ fn pick_row(id: impl Into<ElementId>, palette: Palette) -> Stateful<Div> {
 }
 
 /// A name and a quiet word after it on the same line ("Alice Admin  you", "platform  2 people"); the name gives way.
-fn name_with(name: SharedString, after: Option<SharedString>, palette: Palette) -> Div {
+pub(super) fn name_with(name: SharedString, after: Option<SharedString>, palette: Palette) -> Div {
     h_flex()
         .flex_1()
         .min_w(px(0.))
@@ -267,7 +267,7 @@ fn name_with(name: SharedString, after: Option<SharedString>, palette: Palette) 
         .children(after.map(|after| quiet_text(after, palette)))
 }
 
-fn quiet_text(text: impl Into<SharedString>, palette: Palette) -> Div {
+pub(super) fn quiet_text(text: impl Into<SharedString>, palette: Palette) -> Div {
     div()
         .flex_none()
         .text_size(px(12.))
@@ -415,7 +415,7 @@ impl NewProjectDialog {
             .child(self.render_repos(palette, cx));
         if self.owner == Owner::Company && !personal_org {
             body = body
-                .child(label("People and teams", None, palette))
+                .child(self.render_people_label(palette, cx))
                 .child(self.render_members(palette, cx));
         }
         if let Some(why) = other_refused {
@@ -543,7 +543,7 @@ impl NewProjectDialog {
                 "new-project-repo-picker",
                 Input::new(&self.search).appearance(false).into_any_element(),
                 rows,
-                Some(foot.into()),
+                Some(div().child(foot).into_any_element()),
                 palette,
             ));
         }
@@ -642,180 +642,6 @@ impl NewProjectDialog {
                 )
             })
             .into_any_element()
-    }
-
-    fn render_members(&self, palette: Palette, cx: &Context<Self>) -> AnyElement {
-        let you = self.who.name.clone();
-        let mut members = v_flex().child(
-            pick_row("new-project-you", palette)
-                .child(avatar(&you, false, palette))
-                .child(name_with(you.into(), Some("you".into()), palette))
-                .child(quiet_text("Admin", palette)),
-        );
-        for member in &self.members {
-            members = members.child(self.render_member_row(member, palette, cx));
-        }
-        let open = self.picker == Some(Picker::People);
-        // The "Add" row and the picker are one field: a press anywhere else closes the picker.
-        let mut field = v_flex()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_picker(Picker::People, cx)))
-            .child(
-                pick_row("new-project-add-people", palette)
-                    .debug_selector(|| "new-project-add-people".into())
-                    .cursor_pointer()
-                    .text_color(palette.muted)
-                    .when(open, |row| row.bg(palette.selected))
-                    .child(
-                        div()
-                            .w(px(20.))
-                            .flex()
-                            .justify_center()
-                            .child(glyph(Lucide::Plus, palette.icon)),
-                    )
-                    .child("Add people or teams")
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_picker(Picker::People, window, cx))),
-            );
-        if open {
-            field = field.child(self.render_people_picker(palette, cx));
-        }
-        members.child(field).into_any_element()
-    }
-
-    fn render_member_row(
-        &self,
-        member: &crate::models::project_create::MemberPick,
-        palette: Palette,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let id = member.who.id.clone();
-        let team = member.who.subject == crate::models::project_create::Subject::Team;
-        let mut row = pick_row(SharedString::from(format!("new-project-member-{id}")), palette)
-            .child(avatar(&member.who.name, team, palette))
-            .child(name_with(
-                member.who.name.clone().into(),
-                (team && !member.who.detail.is_empty()).then(|| member.who.detail.clone().into()),
-                palette,
-            ));
-        if member.who.org_admin {
-            let org = self.who.org.clone();
-            row = row.child(quiet_text(format!("Admin of {org}"), palette));
-        } else {
-            let (menu_id, remove) = (id.clone(), member.who.clone());
-            row = row
-                .child(
-                    h_flex()
-                        .id(SharedString::from(format!("new-project-role-{id}")))
-                        .gap(px(4.))
-                        .px(px(6.))
-                        .h(px(24.))
-                        .rounded(px(6.))
-                        .cursor_pointer()
-                        .hover(|style| style.bg(palette.selected))
-                        .text_size(px(12.))
-                        .text_color(palette.secondary)
-                        .child(member.role.label())
-                        .child(glyph(Lucide::ChevronDown, palette.icon).size(px(12.)))
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_role_menu(&menu_id, cx))),
-                )
-                .child(
-                    div()
-                        .id(SharedString::from(format!("new-project-remove-{id}")))
-                        .cursor_pointer()
-                        .child(glyph(Lucide::X, palette.icon).size(px(12.)))
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_member(remove.clone(), cx))),
-                );
-        }
-        let mut block = v_flex().child(row);
-        if self.role_menu.as_deref() == Some(id.as_str()) {
-            let choices = [MemberRole::Member, MemberRole::Admin].map(|role| {
-                let id = id.clone();
-                pick_row(
-                    SharedString::from(format!("new-project-role-{id}-{}", role.as_str())),
-                    palette,
-                )
-                .cursor_pointer()
-                .pl(px(38.))
-                .child(checkbox(member.role == role, true, palette))
-                .child(role.label())
-                .on_click(cx.listener(move |this, _, _, cx| this.set_role(&id, role, cx)))
-            });
-            block = block.children(choices);
-        }
-        block.into_any_element()
-    }
-
-    fn render_people_picker(&self, palette: Palette, cx: &Context<Self>) -> AnyElement {
-        let query = self.search.read(cx).value().to_lowercase();
-        let matches = |who: &&Candidate| {
-            !self.picked_member(&who.id)
-                && (query.is_empty()
-                    || who.name.to_lowercase().contains(&query)
-                    || who.detail.to_lowercase().contains(&query))
-        };
-        let you = self.who.id.clone();
-        let mut rows: Vec<AnyElement> = Vec::new();
-        for (head, list) in [("Teams", &self.teams), ("People", &self.people)] {
-            match list {
-                Load::Loading => rows.push(
-                    quiet_text(format!("Reading {}…", head.to_lowercase()), palette)
-                        .px(px(8.))
-                        .py(px(6.))
-                        .into_any_element(),
-                ),
-                Load::Failed(why) => rows.push(
-                    quiet_text(why.clone(), palette)
-                        .px(px(8.))
-                        .py(px(6.))
-                        .into_any_element(),
-                ),
-                Load::Ready(list) => {
-                    let found: Vec<&Candidate> = list
-                        .iter()
-                        .filter(matches)
-                        .filter(|who| you.as_deref() != Some(who.id.as_str()))
-                        .collect();
-                    if found.is_empty() {
-                        continue;
-                    }
-                    rows.push(
-                        quiet_text(head, palette)
-                            .px(px(8.))
-                            .pt(px(6.))
-                            .pb(px(2.))
-                            .into_any_element(),
-                    );
-                    for who in found {
-                        let pick = who.clone();
-                        let team = who.subject == crate::models::project_create::Subject::Team;
-                        rows.push(
-                            pick_row(SharedString::from(format!("new-project-candidate-{}", who.id)), palette)
-                                .cursor_pointer()
-                                .child(avatar(&who.name, team, palette))
-                                .child(div().flex_1().min_w(px(0.)).truncate().child(who.name.clone()))
-                                .child(quiet_text(who.detail.clone(), palette))
-                                .on_click(cx.listener(move |this, _, _, cx| this.toggle_member(pick.clone(), cx)))
-                                .into_any_element(),
-                        );
-                    }
-                }
-            }
-        }
-        if rows.is_empty() {
-            rows.push(
-                quiet_text("No one matches.", palette)
-                    .px(px(8.))
-                    .py(px(8.))
-                    .into_any_element(),
-            );
-        }
-        picker_box(
-            "new-project-people-picker",
-            Input::new(&self.search).appearance(false).into_any_element(),
-            rows,
-            None,
-            palette,
-        )
-        .into_any_element()
     }
 
     /// A made project with a step missing: what saved, what didn't and why.

@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::models::gateway_projects::ProjectsGateway;
 use crate::models::project_create::{
-    Access, Candidate, Draft, LinkedRepo, MemberPick, MemberRole, Owner, access, parse_linked, parse_people,
+    Access, Candidate, Draft, LinkedRepo, MemberPick, MemberRole, Owner, Subject, access, parse_linked, parse_people,
     parse_teams,
 };
 use crate::models::projects_mode::ProjectsMode;
@@ -74,6 +74,8 @@ pub(super) struct NewProjectDialog {
     pub owner: Owner,
     pub repos: Vec<LinkedRepo>,
     pub members: Vec<MemberPick>,
+    /// Everyone in the organization is picked, with this role (`new_project_people.rs`).
+    pub everyone: Option<MemberRole>,
     pub picker: Option<Picker>,
     /// The member whose role menu is open, by id.
     pub role_menu: Option<String>,
@@ -147,6 +149,7 @@ impl NewProjectDialog {
             owner: Owner::Company,
             repos: Vec::new(),
             members: Vec::new(),
+            everyone: None,
             picker: None,
             role_menu: None,
             linked: Load::Loading,
@@ -272,9 +275,10 @@ impl NewProjectDialog {
         cx.notify();
     }
 
-    /// Add a person or a team as a member, or take them off.
+    /// Add a person or a team as a member, or take them off. The picker stays open for the next one. A person is
+    /// already in Everyone while it is picked.
     pub fn toggle_member(&mut self, who: Candidate, cx: &mut Context<Self>) {
-        if self.locked(cx) {
+        if self.locked(cx) || (self.everyone.is_some() && who.subject == Subject::Person) {
             return;
         }
         if self.picked_member(&who.id) {
@@ -284,7 +288,6 @@ impl NewProjectDialog {
                 who,
                 role: MemberRole::Member,
             });
-            self.picker = None;
         }
         cx.notify();
     }
@@ -349,7 +352,7 @@ impl NewProjectDialog {
             name: self.name.read(cx).value().trim().to_string(),
             owner: self.owner,
             repos: self.repos.clone(),
-            members: self.members.clone(),
+            members: self.draft_members(),
         };
         let (personal_org, org, gateway) = (self.who.personal_org, self.who.org.clone(), self.gateway.clone());
         self.mode
