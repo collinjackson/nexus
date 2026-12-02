@@ -54,8 +54,10 @@ fn fixture(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContex
             project("busy", vec![session("one", "busy"), session("two", "busy")]),
             project("empty", vec![]),
         ];
-        workspace.sidebar.folded_projects.insert("busy".into());
-        workspace.sidebar.folded_projects.insert("empty".into());
+        workspace.sidebar.edit(cx, |sidebar, _| {
+            sidebar.folded_projects.insert("busy".into());
+            sidebar.folded_projects.insert("empty".into());
+        });
         cx.notify();
     });
     cx.run_until_parked();
