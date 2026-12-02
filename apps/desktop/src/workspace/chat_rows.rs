@@ -335,7 +335,18 @@ impl Workspace {
         // While it folds shut, it keeps its rows until the motion ends. Their moving marks fold and fade with them
         // (`sidebar_marks::in_place_while`).
         // Gateway projects hidden on this computer wait here first, each with Show (`gateway_rows.rs`).
-        let hidden = self.render_hidden_gateway_rows(palette, cx);
+        let hidden: Vec<AnyElement> = self
+            .gateway_view(cx)
+            .map(|gateway| gateway.hidden())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(id, name)| {
+                let show = id.clone();
+                let on_show =
+                    cx.listener(move |this, _: &ClickEvent, _, cx| this.hide_gateway_project(&show, false, cx));
+                super::gateway_rows::hidden_row(&id, name, Box::new(on_show), palette)
+            })
+            .collect();
         let hidden_any = !hidden.is_empty();
         if expansion.visible() {
             rows.extend(hidden);

@@ -2960,7 +2960,8 @@ mod tests {
                     request.extend_from_slice(&buffer[..read]);
                 }
                 let text = String::from_utf8(request).unwrap().to_ascii_lowercase();
-                assert!(text.starts_with("patch /v1/projects/web http/1.1\r\n"), "{text}");
+                let line = format!("patch {} http/1.1\r\n", nexus_client::projects::one("web"));
+                assert!(text.starts_with(&line), "{text}");
                 keys.push(
                     text.lines()
                         .find_map(|line| line.strip_prefix("idempotency-key: "))
@@ -2987,7 +2988,7 @@ mod tests {
         gateway.set_token(Some("tok".into()));
         let answer = runtime.block_on(gateway.request_typed(
             super::Verb::Patch,
-            "/v1/projects/web",
+            nexus_client::projects::one("web"),
             Some(serde_json::json!({"name": "Web"})),
         ));
         assert_eq!(answer.unwrap()["name"], "Web");
@@ -3050,7 +3051,7 @@ mod tests {
         gateway.set_token(Some("tok".into()));
         let answer = runtime.block_on(gateway.write_keyed(
             super::Verb::Put,
-            "/v1/projects/chk/repos/github%3A7",
+            nexus_client::projects::repo("chk", "github:7"),
             None,
             "step-key-1".into(),
         ));

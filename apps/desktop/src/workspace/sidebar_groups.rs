@@ -12,11 +12,17 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::code_dock::menu_box;
+use super::gateway_groups::{GATEWAY_KEY, gateway_id};
+use super::new_project::{DialogEvent, NewProjectDialog};
+use super::project_import_run::{ImportEvent, ImportSheet};
+use super::project_import_view::{OnClick, gap_line, local_head, local_head_menu, offer_card};
 use super::sidebar::{ROW, ROW_TEXT, hint, note, small_button};
-use super::{Workspace, glyph};
+use super::{SettingsSection, Workspace, glyph};
 use crate::code;
+use crate::code::CodeProject;
 use crate::i18n::tr;
 use crate::model::SessionSummary;
+use crate::models::project_import::Inputs;
 use crate::palette::Palette;
 use crate::project_groups::{self, Groups, Home};
 use crate::workspace::MenuTrigger as _;
@@ -36,6 +42,10 @@ pub(super) struct GroupsState {
     pub adding_in_menu: bool,
     /// Plain projects the person folded.
     pub folded: std::collections::HashSet<String>,
+    /// Gateway mode's New project dialog, while open (`new_project.rs`).
+    pub new_project: Option<(Entity<NewProjectDialog>, Subscription)>,
+    /// Gateway mode's Import local projects sheet, while open (`project_import_run.rs`).
+    pub import_sheet: Option<(Entity<ImportSheet>, Subscription)>,
     /// The organization's groups didn't read, so they show empty. No save runs until a read succeeds: a save would
     /// write the empty groups over the organization's projects once the file reads again.
     unread: bool,
@@ -101,6 +111,93 @@ impl Workspace {
         if let Some(notice) = self.groups.save_with(project_groups::load, project_groups::save) {
             self.notice = Some(notice.into());
         }
+    }
+
+    /// Pin or unpin Gateway project `id` on this computer (`gateway_groups.rs`).
+    pub(super) fn pin_gateway_project(&mut self, id: &str, pinned: bool, cx: &mut Context<Self>) {
+        self.overlay.close_project_menu();
+        self.projects_mode.update(cx, |mode, _| mode.clear_errors());
+        self.groups.groups.set_gateway_pin(id, pinned);
+        self.save_groups();
+        cx.notify();
+    }
+
+    /// Hide Gateway project `id` on this computer: it waits under "Archived", and its folders' sessions show under "On
+    /// this computer" meanwhile. Show brings it back.
+    pub(super) fn hide_gateway_project(&mut self, id: &str, hidden: bool, cx: &mut Context<Self>) {
+        self.overlay.close_project_menu();
+        self.projects_mode.update(cx, |mode, _| mode.clear_errors());
+        self.groups.groups.set_gateway_hidden(id, hidden);
+        self.save_groups();
+        cx.notify();
+    }
+
+    /// A Gateway project's menu (`gateway_rows::project_actions`), with its rows' listeners.
+    pub(super) fn render_gateway_menu(
+        &self,
+        lead: &code::CodeProject,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let id = super::gateway_groups::gateway_id(&lead.id)
+            .unwrap_or_default()
+            .to_string();
+        let (pin_id, pinned) = (id.clone(), lead.pinned);
+        let (rename_lead, name) = (lead.id.clone(), lead.name.clone());
+        let actions = super::gateway_rows::MenuActions {
+            pin: Box::new(
+                cx.listener(move |this, _: &ClickEvent, _, cx| this.pin_gateway_project(&pin_id, !pinned, cx)),
+            ),
+            hide: Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| this.hide_gateway_project(&id, true, cx))),
+            rename: Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.begin_project_rename(&rename_lead, &name, window, cx)
+            })),
+            close: Box::new(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                this.overlay.close_project_menu();
+                cx.notify();
+            })),
+        };
+        let offline = self.projects_offline(cx);
+        let cloud = super::projects_mode::cloud_parts(self.project_cloud(cx), offline, palette);
+        super::gateway_rows::project_actions(lead, offline, cloud, actions, palette)
+    }
+
+    /// Edit Gateway project `lead`'s name in its row (`gateway_rows::name`): Enter saves it, a click away or Escape keeps
+    /// the old one.
+    pub(super) fn begin_project_rename(&mut self, lead: &str, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay.close_project_menu();
+        self.projects_mode.update(cx, |mode, _| mode.clear_errors());
+        if self.projects_offline(cx) {
+            return;
+        }
+        let input = cx.new(|cx| {
+            let mut state = InputState::new(window, cx);
+            state.set_value(name.to_string(), window, cx);
+            state
+        });
+        let subscription = cx.subscribe_in(&input, window, |this, state, event: &InputEvent, _, cx| match event {
+            InputEvent::PressEnter { .. } => {
+                let name = state.read(cx).value().to_string();
+                if let Some(renaming) = this.project_renaming.take()
+                    && let Some(id) = super::gateway_groups::gateway_id(&renaming.id)
+                {
+                    this.rename_gateway_project(id, name, cx);
+                }
+                cx.notify();
+            }
+            InputEvent::Blur => {
+                this.project_renaming = None;
+                cx.notify();
+            }
+            _ => {}
+        });
+        input.update(cx, |state, cx| state.focus(window, cx));
+        self.project_renaming = Some(super::gateway_rows::ProjectRenaming {
+            id: lead.to_string(),
+            input,
+            _subscription: subscription,
+        });
+        cx.notify();
     }
 
     /// The chat's project, when the project is still there. A chat in an archived or removed Code project is in Recent.
@@ -248,7 +345,7 @@ impl Workspace {
                                 }))
                                 .children(self.account_gateway().is_some().then(|| {
                                     // Gateway mode: the New project dialog, off while offline. Local mode: as before.
-                                    if !self.projects_mode.mode().gateway() {
+                                    if !self.projects_mode.read(cx).mode().gateway() {
                                         return item(
                                             "project-new",
                                             Lucide::FolderPlus,
@@ -263,7 +360,7 @@ impl Workspace {
                                     }
                                     let detail = format!("Repos and people, in {}", self.org_shown());
                                     let row = item("project-new", Lucide::FolderPlus, tr("New project"), detail.into());
-                                    if self.projects_offline() {
+                                    if self.projects_offline(cx) {
                                         return v_flex()
                                             .child(row.opacity(0.4).cursor_default())
                                             .child(
@@ -304,6 +401,198 @@ impl Workspace {
                 .with_priority(1),
             )
         })
+    }
+
+    /// The "+" menu's and the palette's New project: the dialog in Gateway mode (`new_project.rs`), the name field in
+    /// Local mode.
+    pub(super) fn open_new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay.close_add_group_menu();
+        if !self.projects_mode.read(cx).mode().gateway() {
+            self.begin_new_project(false, window, cx);
+            return;
+        }
+        let seen = self.cloud_ui.repos.as_ref().map(|repos| {
+            repos
+                .as_ref()
+                .map(|repos| repos.iter().map(|repo| repo.name.clone()).collect())
+                .map_err(Clone::clone)
+        });
+        let (who, mode, gateway) = (self.project_who(), self.projects_mode.clone(), self.projects_gateway());
+        let dialog = cx.new(|cx| NewProjectDialog::new(who, seen, mode, gateway, window, cx));
+        let subscription = cx.subscribe_in(&dialog, window, |this, _, event: &DialogEvent, window, cx| {
+            match event {
+                DialogEvent::Closed => this.groups.new_project = None,
+                DialogEvent::OpenProject(id) => {
+                    this.groups.new_project = None;
+                    this.open_made_project(id, cx);
+                }
+                DialogEvent::OpenSettings { page, closed } => {
+                    if *closed {
+                        this.groups.new_project = None;
+                    }
+                    this.open_settings(SettingsSection::Page(*page), window, cx);
+                }
+            }
+            cx.notify();
+        });
+        self.groups.new_project = Some((dialog, subscription));
+        cx.notify();
+    }
+
+    /// Show a made project: its group unfolds and is the one picked.
+    pub(super) fn open_made_project(&mut self, id: &str, cx: &mut Context<Self>) {
+        let lead = format!("{GATEWAY_KEY}{id}");
+        self.projects_mode
+            .update(cx, |mode, _| mode.set_made(Some(lead.clone())));
+        self.fold_project(&lead, false, cx);
+        cx.notify();
+    }
+
+    /// What Import's plan reads now (`GatewayGroups::import_inputs`); `paths` reads each folder's path, which the
+    /// offer, counting while it draws, leaves out.
+    fn import_inputs(&self, paths: bool, cx: &App) -> Inputs {
+        let code = self.code.as_ref().filter(|_| paths);
+        let path = |local: &str| {
+            code.and_then(|code| code.project_folder(local).ok())
+                .map(|path| crate::pages::desktop_app::tilde(&path.to_string_lossy()))
+        };
+        self.gateway_view(cx)
+            .map(|view| view.import_inputs(self.org_shown(), &path))
+            .unwrap_or_default()
+    }
+
+    /// Open Import's sheet (`project_import_run.rs`), in Gateway mode.
+    pub(super) fn open_import_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay.close_local_head_menu();
+        let mode = self.projects_mode.read(cx);
+        let Some(scope) = mode.scope().filter(|_| mode.mode().gateway()).map(str::to_string) else {
+            return;
+        };
+        let inputs = self.import_inputs(true, cx);
+        let (personal_org, mode, gateway) = (self.personal_org(), self.projects_mode.clone(), self.projects_gateway());
+        let sheet = cx.new(|cx| ImportSheet::new(scope.clone(), inputs, personal_org, mode, gateway, window, cx));
+        let subscription = cx.subscribe(&sheet, move |this, _, event: &ImportEvent, cx| {
+            match event {
+                ImportEvent::Closed => this.groups.import_sheet = None,
+                // The offer has done its job for this account.
+                ImportEvent::Started => {
+                    this.groups.groups.dismiss_import(&scope);
+                    this.save_groups();
+                }
+                ImportEvent::Linked { local, project } => {
+                    this.groups.groups.set_gateway_link(local, project);
+                    this.save_groups();
+                }
+                ImportEvent::Finished => {
+                    this.link_project_folders(cx);
+                    this.projects_refresh(cx);
+                }
+            }
+            cx.notify();
+        });
+        self.groups.import_sheet = Some((sheet, subscription));
+        cx.notify();
+    }
+
+    /// How many projects here the one-time offer says can join: Gateway mode, online, not dismissed for this account,
+    /// and the linked repositories read (once per account). None: no offer.
+    fn import_offer(&self, cx: &App) -> Option<usize> {
+        let mode = self.projects_mode.read(cx);
+        let scope = mode.scope()?;
+        if mode.offline() || self.groups.import_sheet.is_some() || self.groups.groups.import_dismissed(scope) {
+            return None;
+        }
+        let linked = mode.linked_for_offer().flatten()?;
+        let movable = self.import_inputs(false, cx).plan(linked).movable();
+        (movable > 0).then_some(movable)
+    }
+
+    /// Not now: the offer goes for this organization and account. The ⋯ by "On this computer" still opens the sheet.
+    pub(super) fn dismiss_import_offer(&mut self, cx: &mut Context<Self>) {
+        let Some(scope) = self.projects_mode.read(cx).scope().map(str::to_string) else {
+            return;
+        };
+        self.groups.groups.dismiss_import(&scope);
+        self.save_groups();
+        self.projects_mode.update(cx, |mode, cx| mode.show_import_hint(cx));
+        cx.notify();
+    }
+
+    /// Gateway mode's "On this computer" head, with its ⋯ (Import), the line after Not now, and the offer once.
+    pub(super) fn render_local_head(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let org = self.org_shown();
+        let offline = self.projects_offline(cx);
+        let menu = self.overlay.local_head_menu().then(|| {
+            let on_import = (!offline).then(|| -> OnClick {
+                Box::new(cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.open_import_sheet(window, cx);
+                }))
+            });
+            let on_away = cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                this.overlay.close_local_head_menu();
+                cx.notify();
+            });
+            local_head_menu(&org, on_import, on_away, palette)
+        });
+        let on_more = Box::new(cx.listener(|this, _, _, cx| {
+            cx.stop_propagation();
+            this.toggle_overlay(Overlay::LocalHeadMenu);
+            cx.notify();
+        }));
+        let offer = self.import_offer(cx).map(|count| {
+            let on_review = Box::new(cx.listener(|this, _, window, cx| this.open_import_sheet(window, cx)));
+            let on_dismiss = Box::new(cx.listener(|this, _, _, cx| this.dismiss_import_offer(cx)));
+            offer_card(count, &org, on_review, on_dismiss, palette)
+        });
+        let hint = self.projects_mode.read(cx).import_hint();
+        local_head(menu, on_more, hint, offer, palette)
+    }
+
+    /// A made project's line under its Gateway group (`gateway`): what did not save, and Retry.
+    pub(super) fn render_gap_line(
+        &self,
+        lead: &CodeProject,
+        gateway: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let id = gateway_id(&lead.id).filter(|_| gateway)?.to_string();
+        let mode = self.projects_mode.read(cx);
+        let (text, running) = mode.gap_line(&id)?;
+        let offline = mode.offline();
+        let retry = id.clone();
+        let on_retry = Box::new(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.retry_gap(&retry, cx);
+        }));
+        Some(gap_line(&id, text, running, offline, on_retry, palette))
+    }
+
+    /// Esc on New project's dialog: its picker or role menu, then the dialog. It takes the key before anything behind.
+    pub(super) fn new_project_key(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((dialog, _)) = &self.groups.new_project else {
+            return false;
+        };
+        if key.key != "escape" {
+            return false;
+        }
+        dialog.clone().update(cx, |dialog, cx| dialog.escape(window, cx));
+        cx.stop_propagation();
+        true
+    }
+
+    /// Esc on Import's sheet closes it, unless it runs.
+    pub(super) fn import_sheet_key(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((sheet, _)) = &self.groups.import_sheet else {
+            return false;
+        };
+        if key.key != "escape" {
+            return false;
+        }
+        sheet.clone().update(cx, |sheet, cx| sheet.close(window, cx));
+        cx.stop_propagation();
+        true
     }
 
     /// The name field for a new project, in the list where the project will appear.

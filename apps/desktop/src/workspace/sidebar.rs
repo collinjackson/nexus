@@ -18,6 +18,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::code_dock::menu_box;
+use super::projects_mode;
 use super::{SettingsSection, ThemeChoice, View, Workspace, glyph, initials};
 use crate::code::{self, Status};
 use crate::i18n::tr;
@@ -578,9 +579,9 @@ impl Workspace {
                 .child(self.render_add_project(palette, cx)),
         );
         // Gateway mode: the saved list while the Gateway can't be reached says so, and skeleton rows wait for the first.
-        let group = group.children(self.render_offline_line(palette));
-        if self.gateway_projects_loading() && !self.filtering() {
-            return group.child(self.render_gateway_loading(palette));
+        let group = group.children(super::gateway_rows::offline_line(self.projects_mode.read(cx), palette));
+        if self.projects_mode.read(cx).loading() && !self.filtering() {
+            return group.child(super::gateway_rows::loading(palette));
         }
         if let Some(error) = self.code_error.clone() {
             return group.child(note(error, palette.faint)).child(
@@ -601,7 +602,7 @@ impl Workspace {
         if self.projects.is_empty()
             && self.groups.groups.projects.is_empty()
             && new_field.is_none()
-            && self.shown_gateway_projects().is_empty()
+            && self.gateway_view(cx).is_none_or(|gateway| gateway.shown().is_empty())
         {
             if !cloud.is_empty() {
                 return group.children(cloud);
@@ -654,10 +655,11 @@ impl Workspace {
         }
         // Gateway mode: each Gateway project is a group first, its folders and cloud sessions in it; the rest stays under
         // "On this computer" (`gateway_groups.rs`). Local mode has no Gateway groups.
-        let gateway_mode = self.gateway_projects().is_some();
-        let leads = if gateway_mode { self.gateway_leads() } else { Vec::new() };
-        let (gateway_entries, listed) = if gateway_mode {
-            let (groups, rest) = self.gateway_groups(&leads, listed);
+        let gateway_view = self.gateway_view(cx);
+        let gateway_mode = gateway_view.is_some();
+        let leads = gateway_view.as_ref().map(|gateway| gateway.leads()).unwrap_or_default();
+        let (gateway_entries, listed) = if let Some(gateway) = &gateway_view {
+            let (groups, rest) = gateway.groups(&leads, listed);
             let entries: Vec<_> = groups
                 .into_iter()
                 .filter(|group| !filtering || !group.sessions.is_empty())
@@ -666,7 +668,7 @@ impl Workspace {
             let entries = if filtering {
                 entries
             } else {
-                super::project_list::arrange(entries, &self.gateway_project_order())
+                super::project_list::arrange(entries, &gateway.project_order())
             };
             (entries, rest)
         } else {
@@ -726,7 +728,9 @@ impl Workspace {
             let gateway = repo.gateway;
             // A Gateway group's folders, as its first quiet rows (`gateway_groups.rs`).
             let folders = if gateway && !filtering {
-                self.linked_folders(&repo)
+                self.gateway_view(cx)
+                    .map(|view| view.linked_folders(&repo))
+                    .unwrap_or_default()
             } else {
                 Vec::new()
             };
@@ -735,7 +739,10 @@ impl Workspace {
             let active = if filtering {
                 repo.sessions
             } else if gateway {
-                let order = self.gateway_session_order(&repo);
+                let order = self
+                    .gateway_view(cx)
+                    .map(|view| view.session_order(&repo))
+                    .unwrap_or_default();
                 super::session_order::arrange(repo.sessions, &order)
             } else {
                 super::session_order::arrange(repo.sessions, self.groups.groups.session_order(&project.id))
@@ -774,11 +781,11 @@ impl Workspace {
                     .remotes
                     .iter()
                     .filter_map(|remote| super::repo_groups::repo_key(std::slice::from_ref(remote)))
-                    .flat_map(|key| self.unread_cloud_machines_in(Some(&key)))
+                    .flat_map(|key| self.unread_cloud_machines_in(Some(&key), cx))
                     .collect()
             } else {
                 super::repo_groups::repo_key(&project.remotes)
-                    .map(|key| self.unread_cloud_machines_in(Some(&key)))
+                    .map(|key| self.unread_cloud_machines_in(Some(&key), cx))
                     .unwrap_or_default()
             };
             let total = live + filed.len() + waiting.len();
@@ -806,7 +813,7 @@ impl Workspace {
                         .iter()
                         .any(|member| &member.id == id && member.machine.is_none())
                 });
-                let off = self.projects_offline() || (ready.is_none() && project.remotes.is_empty());
+                let off = self.projects_offline(cx) || (ready.is_none() && project.remotes.is_empty());
                 let tip: SharedString = if here {
                     tr("New session in {project}, on this computer")
                 } else {
@@ -911,11 +918,11 @@ impl Workspace {
                 .cursor_pointer()
                 .hover(|style| style.bg(palette.hover).text_color(palette.foreground))
                 // A project just made or imported is the one picked, until the next click on the sidebar.
-                .when(self.made_project.as_deref() == Some(project.id.as_str()), |row| {
+                .when(self.projects_mode.read(cx).made() == Some(project.id.as_str()), |row| {
                     row.bg(palette.selected).text_color(palette.foreground)
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.made_project = None;
+                    this.projects_mode.update(cx, |mode, _| mode.set_made(None));
                     let folded = this.folded_projects.contains(&id);
                     this.fold_project(&id, !folded, cx);
                 }))
@@ -946,7 +953,7 @@ impl Workspace {
                     self.project_place_icon(&places, folded, palette)
                 })
                 .child(if gateway {
-                    self.render_gateway_name(project)
+                    super::gateway_rows::name(project, self.project_renaming.as_ref())
                 } else {
                     div()
                         .flex_1()
@@ -956,7 +963,7 @@ impl Workspace {
                         .into_any_element()
                 })
                 // The project's cloud status chip (`projects_mode.rs`): its slot, greyed while projects are off.
-                .children(self.render_project_status_slot(&project.id, palette))
+                .children(projects_mode::status_slot(self.project_cloud(cx), &project.id, palette))
                 // Status and count keep their place in the row while the actions make room on their right.
                 .when_some(hidden_state, |row, state| {
                     row.child(status_mark(&format!("project-{}", project.id), state, palette))
@@ -987,7 +994,7 @@ impl Workspace {
                 })
                 .when(menu_open, |head| {
                     if gateway {
-                        head.child(self.render_gateway_project_actions(project, palette, cx))
+                        head.child(self.render_gateway_menu(project, palette, cx))
                     } else {
                         head.child(self.render_project_actions(project, &ids, palette, window, cx))
                     }
@@ -1110,7 +1117,7 @@ impl Workspace {
                 };
             let folders: Vec<AnyElement> = folders
                 .into_iter()
-                .map(|(local, path)| self.render_linked_folder(&local, path, palette))
+                .map(|(local, path)| super::gateway_rows::linked_folder(&local, path, palette))
                 .collect();
             // Under its sessions, the project's foot takes a session dropped there, as its head does.
             let foot = v_flex()
@@ -1152,13 +1159,18 @@ impl Workspace {
                 cx,
             );
             // A Gateway project's write that was refused: one line under its head, outside the fold.
-            let error = if gateway {
-                // A refused rename, else a made project's steps that did not save, with Retry.
-                self.render_gateway_error(project, palette, cx)
-                    .or_else(|| self.render_gap_line(project, palette, cx))
-            } else {
-                None
-            };
+            // A refused rename, else a made project's steps that did not save, with Retry.
+            let error = super::gateway_groups::gateway_id(&project.id)
+                .filter(|_| gateway)
+                .and_then(|id| Some((id, self.projects_mode.read(cx).error_of(id)?)))
+                .map(|(id, error)| {
+                    let (lead, name) = (project.id.clone(), project.name.clone());
+                    let on_rename = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.begin_project_rename(&lead, &name, window, cx)
+                    });
+                    super::gateway_rows::error_line(id, error, on_rename, palette)
+                })
+                .or_else(|| self.render_gap_line(project, gateway, palette, cx));
             // Each project is a group: its header 32px high, 10px under the group above (canon `.nx-part-group`).
             // The head lifts the project, and the whole block takes a project dropped on it (`project_drag.rs`).
             let Some(slot) = slot else {
@@ -1190,7 +1202,7 @@ impl Workspace {
     /// edge cue (`sidebar_edge_cue.rs`) both fold it here.
     pub(super) fn fold_project(&mut self, id: &str, folded: bool, cx: &mut Context<Self>) {
         // The next action on the sidebar clears a refused write's line.
-        self.project_store.clear_errors();
+        self.projects_mode.update(cx, |mode, _| mode.clear_errors());
         let changed = if folded {
             self.folded_projects.insert(id.to_string())
         } else {
@@ -1211,7 +1223,7 @@ impl Workspace {
     }
 
     pub(super) fn toggle_project_menu(&mut self, id: &str, ids: &[String], cx: &mut Context<Self>) {
-        self.project_store.clear_errors();
+        self.projects_mode.update(cx, |mode, _| mode.clear_errors());
         if self.overlay.project_menu().is_some_and(|open| open == id) {
             self.overlay.close_project_menu();
             cx.notify();
@@ -1278,7 +1290,11 @@ impl Workspace {
                             .child(pin)
                             .child(archive)
                             .children(self.render_project_trust(&project.id, ids, palette, window, cx))
-                            .children(self.render_project_cloud_parts(palette)),
+                            .children(projects_mode::cloud_parts(
+                                self.project_cloud(cx),
+                                self.projects_offline(cx),
+                                palette,
+                            )),
                         ),
                     ),
             )

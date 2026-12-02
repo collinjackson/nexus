@@ -1,7 +1,7 @@
 //! Import local projects into the organization's Gateway projects, with no UI: what happens to each local project. A
 //! folder whose repository is in one project joined it already, by its remote (`project_store::auto_links`); one whose
 //! repository is in several asks which; one whose repository the organization linked, and no project lists, becomes a
-//! new project with it; the rest stay on this computer. Nothing local is deleted. The window's part is
+//! new project with it; the rest stay on this computer. Nothing local is deleted. The sheet that runs it is
 //! `workspace/project_import_run.rs`.
 
 use crate::code::CodeProject;
@@ -127,6 +127,42 @@ pub fn plan(
     // What moves first, in the order the person knows them; what stays after.
     plan.rows.sort_by_key(|row| !row.outcome.moves());
     plan
+}
+
+/// What a plan reads of this computer and of the Gateway list, taken at once: the sheet keeps it until the linked
+/// repositories arrive.
+#[derive(Clone, Debug, Default)]
+pub struct Inputs {
+    /// This computer's folders, each with its path when it was read.
+    pub folders: Vec<(CodeProject, Option<String>)>,
+    pub plain: Vec<PlainProject>,
+    pub projects: Vec<ProjectSummary>,
+    /// The folders that already show in a Gateway project's group, by id.
+    pub placed: std::collections::HashSet<String>,
+    /// The Gateway projects hidden on this computer, by id.
+    pub hidden: std::collections::HashSet<String>,
+    /// The organization's name as the person reads it.
+    pub org: String,
+}
+
+impl Inputs {
+    /// The sheet's plan with the organization's `linked` repositories.
+    pub fn plan(&self, linked: &[LinkedRepo]) -> Plan {
+        let folders: Vec<(&CodeProject, Option<String>)> = self
+            .folders
+            .iter()
+            .map(|(folder, path)| (folder, path.clone()))
+            .collect();
+        plan(
+            &folders,
+            &self.plain,
+            &self.projects,
+            linked,
+            &|folder| self.placed.contains(&folder.id),
+            &|id| self.hidden.contains(id),
+            &self.org,
+        )
+    }
 }
 
 #[cfg(test)]

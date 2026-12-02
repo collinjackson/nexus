@@ -1,7 +1,7 @@
 //! New project as Gateway writes, with no UI: what the dialog picks from, the steps one create sends, and the words for
 //! each refusal. The Gateway makes a project, then takes its repositories and members one call each, so a create is
 //! not atomic: each step keeps its own idempotency key, and a step that failed is tried again alone, with that key.
-//! The window's part is `workspace/project_writes.rs`.
+//! The projects model runs them (`project_writes.rs`).
 
 use serde_json::{Value, json};
 
@@ -232,23 +232,16 @@ pub fn create_body(name: &str, owner: Owner, personal_org: bool) -> Value {
     }
 }
 
-/// The call a step after Create makes on project `id`.
-pub fn step_call(step: &Step, id: &str) -> Option<(Verb, String, Option<Value>)> {
-    let project = nexus_client::url::enc(id);
-    match step {
-        Step::Create => None,
-        Step::Repo(repo) => Some((
+/// The call a step makes: Create sends `create` (`create_body`); a later step needs the project's `id`.
+pub fn step_call(step: &Step, id: Option<&str>, create: Option<Value>) -> Option<(Verb, String, Option<Value>)> {
+    use nexus_client::projects;
+    match (step, id) {
+        (Step::Create, _) => Some((Verb::Post, projects::LIST.to_string(), create)),
+        (_, None) => None,
+        (Step::Repo(repo), Some(id)) => Some((Verb::Put, projects::repo(id, &repo.key), None)),
+        (Step::Member(member), Some(id)) => Some((
             Verb::Put,
-            format!("/v1/projects/{project}/repos/{}", nexus_client::url::enc(&repo.key)),
-            None,
-        )),
-        Step::Member(member) => Some((
-            Verb::Put,
-            format!(
-                "/v1/projects/{project}/members/{}/{}",
-                member.who.subject.path_kind(),
-                nexus_client::url::enc(&member.who.id)
-            ),
+            projects::member(id, member.who.subject.path_kind(), &member.who.id),
             Some(json!({ "role": member.role.as_str() })),
         )),
     }

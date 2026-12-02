@@ -620,7 +620,7 @@ impl Workspace {
             groups.push(ranked(WORKBENCH, "Workbench"));
             groups.push(scored(command_rows, &query));
             groups.push(scored(code_rows, &query));
-            groups.push(scored(self.new_project_rows(), &query));
+            groups.push(scored(self.new_project_rows(cx), &query));
         }
         if scope.is_none() {
             groups.push(scored(new_in, &query));
@@ -843,11 +843,11 @@ impl Workspace {
 
     /// Gateway mode's New project, from any view; Local mode keeps its palette as it was. Offline it says why, and the
     /// dialog it opens keeps Create off.
-    fn new_project_rows(&self) -> Vec<Row> {
-        if !self.projects_mode.mode().gateway() {
+    fn new_project_rows(&self, cx: &App) -> Vec<Row> {
+        if !self.projects_mode.read(cx).mode().gateway() {
             return Vec::new();
         }
-        let sub = if self.projects_offline() {
+        let sub = if self.projects_offline(cx) {
             "You're offline. New projects wait until Nexus reconnects.".to_string()
         } else {
             format!("Repos and people, in {}", self.org_shown())

@@ -9,10 +9,10 @@ use harness::*;
 use serde_json::json;
 
 use super::Workspace;
-use super::new_project::Picker;
+use super::new_project::{Load, NewProjectDialog, Picker};
 use crate::gateway::Verb;
-use crate::project_create::Owner;
-use crate::projects_mode::{Mode, PROBE_PATH};
+use crate::models::project_create::Owner;
+use crate::projects_mode::Mode;
 
 fn people() -> serde_json::Value {
     json!({"members": [
@@ -26,20 +26,37 @@ fn teams() -> serde_json::Value {
     json!({"teams": [{"id": "t1", "slug": "platform", "name": "platform", "members": 2}]})
 }
 
+/// The open dialog.
+fn dialog(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Entity<NewProjectDialog> {
+    workspace.read_with(cx, |workspace, _| {
+        workspace.groups.new_project.as_ref().expect("the dialog").0.clone()
+    })
+}
+
+fn is_open(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    workspace.read_with(cx, |workspace, _| workspace.groups.new_project.is_some())
+}
+
+/// Why Create is off, if it is.
+fn blocked(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<&'static str> {
+    let dialog = dialog(workspace, cx);
+    dialog.read_with(cx, |dialog, cx| dialog.blocked(cx))
+}
+
 /// Open the dialog and answer its three reads.
 fn open(workspace: &Entity<Workspace>, backend: &BackendFixture, cx: &mut VisualTestContext) {
     workspace.update_in(cx, |workspace, window, cx| workspace.open_new_project(window, cx));
     cx.run_until_parked();
-    answer(backend, "/v1/github/repositories", Ok(linked()), cx);
-    answer(backend, "/v1/orgs/members", Ok(people()), cx);
-    answer(backend, "/v1/teams", Ok(teams()), cx);
+    answer(backend, LINKED_REPOS, Ok(linked()), cx);
+    answer(backend, ORG_MEMBERS, Ok(people()), cx);
+    answer(backend, TEAMS, Ok(teams()), cx);
 }
 
 fn type_name(workspace: &Entity<Workspace>, name: &str, cx: &mut VisualTestContext) {
     let name = name.to_string();
-    workspace.update_in(cx, |workspace, window, cx| {
-        let input = workspace.new_project.as_ref().unwrap().name.clone();
-        input.update(cx, |state, cx| state.set_value(name, window, cx));
+    let dialog = dialog(workspace, cx);
+    dialog.update_in(cx, |dialog, window, cx| {
+        dialog.name.update(cx, |state, cx| state.set_value(name, window, cx));
     });
     cx.run_until_parked();
 }
@@ -47,27 +64,37 @@ fn type_name(workspace: &Entity<Workspace>, name: &str, cx: &mut VisualTestConte
 /// Pick `full_name` and add `person` (by id), as the person would.
 fn fill(workspace: &Entity<Workspace>, full_name: &str, person: &str, cx: &mut VisualTestContext) {
     let (full_name, person) = (full_name.to_string(), person.to_string());
-    workspace.update_in(cx, |workspace, window, cx| {
-        workspace.toggle_new_project_picker(Picker::Repos, window, cx);
-        let dialog = workspace.new_project.as_ref().unwrap();
-        let super::new_project::Load::Ready(linked) = &dialog.linked else {
+    let dialog = dialog(workspace, cx);
+    dialog.update_in(cx, |dialog, window, cx| {
+        dialog.toggle_picker(Picker::Repos, window, cx);
+        let Load::Ready(linked) = &dialog.linked else {
             panic!("linked")
         };
         let repo = linked.iter().find(|repo| repo.full_name == full_name).unwrap().clone();
-        workspace.toggle_new_project_repo(repo, cx);
-        workspace.toggle_new_project_picker(Picker::People, window, cx);
-        let dialog = workspace.new_project.as_ref().unwrap();
-        let super::new_project::Load::Ready(people) = &dialog.people else {
+        dialog.toggle_repo(repo, cx);
+        dialog.toggle_picker(Picker::People, window, cx);
+        let Load::Ready(people) = &dialog.people else {
             panic!("people")
         };
         let who = people.iter().find(|who| who.id == person).unwrap().clone();
-        workspace.toggle_new_project_member(who, cx);
+        dialog.toggle_member(who, cx);
     });
 }
 
 fn submit(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
-    workspace.update_in(cx, |workspace, window, cx| workspace.submit_new_project(window, cx));
+    let dialog = dialog(workspace, cx);
+    dialog.update_in(cx, |dialog, window, cx| dialog.submit(window, cx));
     cx.run_until_parked();
+}
+
+fn set_owner(workspace: &Entity<Workspace>, owner: Owner, cx: &mut VisualTestContext) {
+    let dialog = dialog(workspace, cx);
+    dialog.update_in(cx, |dialog, _, cx| dialog.set_owner(owner, cx));
+}
+
+fn toggle_picker(workspace: &Entity<Workspace>, picker: Picker, cx: &mut VisualTestContext) {
+    let dialog = dialog(workspace, cx);
+    dialog.update_in(cx, |dialog, window, cx| dialog.toggle_picker(picker, window, cx));
 }
 
 fn made(id: &str, name: &str) -> nexus_client::Result<serde_json::Value> {
@@ -82,31 +109,24 @@ fn a_new_project_is_made_with_its_repo_and_member_then_opens(cx: &mut TestAppCon
     assert!(drawn(cx, "new-project"));
     type_name(&workspace, "Checkout", cx);
     fill(&workspace, "acme/checkout", "u3", cx);
-    workspace.update_in(cx, |workspace, window, cx| {
-        workspace.toggle_new_project_picker(Picker::Repos, window, cx)
-    });
+    toggle_picker(&workspace, Picker::Repos, cx);
     // The person's GitHub can't be asked here: no marks, and the line that says why only with no sign-in.
     assert!(drawn(cx, "new-project-repo-picker"));
     submit(&workspace, cx);
-    let create = write(&backend, "/v1/projects", made("chk", "Checkout"), cx);
+    let create = write(&backend, PROBE_PATH, made("chk", "Checkout"), cx);
     assert_eq!(create.verb, Verb::Post);
     assert_eq!(create.body, Some(json!({"name": "Checkout"})));
     assert!(create.key.is_some(), "each step carries its own key");
-    let repo = write(
-        &backend,
-        "/v1/projects/chk/repos/github%3A7",
-        Ok(json!({"id": "chk"})),
-        cx,
-    );
-    assert_eq!(repo.verb, Verb::Put);
-    let member = write(&backend, "/v1/projects/chk/members/user/u3", Ok(json!({})), cx);
-    assert_eq!(member.body, Some(json!({"role": "member"})));
-    assert_ne!(create.key, repo.key);
-    assert_ne!(repo.key, member.key);
+    let added = write(&backend, &repo("chk", "github:7"), Ok(json!({"id": "chk"})), cx);
+    assert_eq!(added.verb, Verb::Put);
+    let joined = write(&backend, &member("chk", "user", "u3"), Ok(json!({})), cx);
+    assert_eq!(joined.body, Some(json!({"role": "member"})));
+    assert_ne!(create.key, added.key);
+    assert_ne!(added.key, joined.key);
     // The dialog closed, the project shows at once and opens, and the list is read again.
-    workspace.read_with(cx, |workspace, _| {
-        assert!(workspace.new_project.is_none());
-        assert_eq!(workspace.made_project.as_deref(), Some("gw:chk"));
+    assert!(!is_open(&workspace, cx));
+    workspace.read_with(cx, |workspace, cx| {
+        assert_eq!(workspace.projects_mode.read(cx).made(), Some("gw:chk"));
     });
     assert_eq!(names(&workspace, cx)[0], "Checkout");
     assert!(drawn(cx, "project-gw:chk"));
@@ -120,16 +140,14 @@ fn a_taken_name_is_refused_in_place_and_typing_clears_it(cx: &mut TestAppContext
     open(&workspace, &backend, cx);
     type_name(&workspace, "Web App", cx);
     submit(&workspace, cx);
-    write(&backend, "/v1/projects", refused(409, "project_slug_taken"), cx);
+    write(&backend, PROBE_PATH, refused(409, "project_slug_taken"), cx);
     assert!(drawn(cx, "new-project-name-error"));
     assert!(
         project_writes(&backend).is_empty(),
         "nothing else is sent: nothing was made"
     );
-    workspace.read_with(cx, |workspace, cx| {
-        assert!(workspace.new_project.is_some());
-        assert!(workspace.new_project_blocked(cx).is_none(), "a new try is allowed");
-    });
+    assert!(is_open(&workspace, cx));
+    assert!(blocked(&workspace, cx).is_none(), "a new try is allowed");
     type_name(&workspace, "Web App 2", cx);
     assert!(!drawn(cx, "new-project-name-error"));
 }
@@ -141,19 +159,12 @@ fn too_many_projects_is_said_and_the_other_owner_may_try(cx: &mut TestAppContext
     open(&workspace, &backend, cx);
     type_name(&workspace, "Checkout", cx);
     submit(&workspace, cx);
-    write(&backend, "/v1/projects", refused(409, "project_limit"), cx);
+    write(&backend, PROBE_PATH, refused(409, "project_limit"), cx);
     assert!(drawn(cx, "new-project-refused"));
-    workspace.read_with(cx, |workspace, cx| {
-        assert!(
-            workspace.new_project_blocked(cx).is_some(),
-            "Create is off for the same owner"
-        );
-    });
-    workspace.update_in(cx, |workspace, _, cx| {
-        workspace.set_new_project_owner(Owner::Personal, cx)
-    });
+    assert!(blocked(&workspace, cx).is_some(), "Create is off for the same owner");
+    set_owner(&workspace, Owner::Personal, cx);
     assert!(!drawn(cx, "new-project-refused"));
-    workspace.read_with(cx, |workspace, cx| assert!(workspace.new_project_blocked(cx).is_none()));
+    assert!(blocked(&workspace, cx).is_none());
 }
 
 #[gpui_kit::test]
@@ -164,34 +175,36 @@ fn a_failed_repo_is_retried_alone_with_its_first_key(cx: &mut TestAppContext) {
     type_name(&workspace, "Checkout", cx);
     fill(&workspace, "acme/checkout", "u3", cx);
     submit(&workspace, cx);
-    write(&backend, "/v1/projects", made("chk", "Checkout"), cx);
+    write(&backend, PROBE_PATH, made("chk", "Checkout"), cx);
     let first = write(
         &backend,
-        "/v1/projects/chk/repos/github%3A7",
+        &repo("chk", "github:7"),
         refused(409, "repository_not_linked"),
         cx,
     );
     // The member still goes; the project stays, with what is missing.
-    write(&backend, "/v1/projects/chk/members/user/u3", Ok(json!({})), cx);
+    write(&backend, &member("chk", "user", "u3"), Ok(json!({})), cx);
     assert!(drawn(cx, "new-project-partial"));
     assert_eq!(
         names(&workspace, cx)[0],
         "Checkout",
         "the project is kept, never deleted"
     );
-    workspace.update_in(cx, |workspace, _, cx| workspace.retry_create(cx));
+    workspace.update_in(cx, |workspace, _, cx| {
+        workspace.projects_mode.update(cx, |mode, cx| mode.retry_create(cx))
+    });
     cx.run_until_parked();
     assert_eq!(
         project_writes(&backend),
-        ["/v1/projects/chk/repos/github%3A7"],
+        [repo("chk", "github:7")],
         "only the missing step"
     );
-    let again = write(&backend, "/v1/projects/chk/repos/github%3A7", Ok(json!({})), cx);
+    let again = write(&backend, &repo("chk", "github:7"), Ok(json!({})), cx);
     assert_eq!(
         again.key, first.key,
         "the step keeps its key, so the Gateway applies it once"
     );
-    workspace.read_with(cx, |workspace, _| assert!(workspace.new_project.is_none()));
+    assert!(!is_open(&workspace, cx));
 }
 
 #[gpui_kit::test]
@@ -202,14 +215,16 @@ fn a_gap_left_on_the_group_is_finished_from_its_line(cx: &mut TestAppContext) {
     type_name(&workspace, "Checkout", cx);
     fill(&workspace, "acme/checkout", "u3", cx);
     submit(&workspace, cx);
-    write(&backend, "/v1/projects", made("chk", "Checkout"), cx);
-    let first = write(&backend, "/v1/projects/chk/repos/github%3A7", offline(), cx);
-    write(&backend, "/v1/projects/chk/members/user/u3", Ok(json!({})), cx);
-    workspace.update_in(cx, |workspace, window, cx| workspace.open_partial_project(window, cx));
+    write(&backend, PROBE_PATH, made("chk", "Checkout"), cx);
+    let first = write(&backend, &repo("chk", "github:7"), offline(), cx);
+    write(&backend, &member("chk", "user", "u3"), Ok(json!({})), cx);
+    let open_dialog = dialog(&workspace, cx);
+    open_dialog.update_in(cx, |dialog, window, cx| dialog.open_partial(window, cx));
+    cx.run_until_parked();
     assert!(drawn(cx, "project-gap"));
     workspace.update_in(cx, |workspace, _, cx| workspace.retry_gap("chk", cx));
     cx.run_until_parked();
-    let again = write(&backend, "/v1/projects/chk/repos/github%3A7", Ok(json!({})), cx);
+    let again = write(&backend, &repo("chk", "github:7"), Ok(json!({})), cx);
     assert_eq!(again.key, first.key);
     assert!(!drawn(cx, "project-gap"));
 }
@@ -222,9 +237,7 @@ fn only_me_hides_people_and_sends_a_personal_project(cx: &mut TestAppContext) {
     type_name(&workspace, "Spikes", cx);
     fill(&workspace, "acme/web", "u3", cx);
     assert!(drawn(cx, "new-project-add-people"));
-    workspace.update_in(cx, |workspace, _, cx| {
-        workspace.set_new_project_owner(Owner::Personal, cx)
-    });
+    set_owner(&workspace, Owner::Personal, cx);
     assert!(
         !drawn(cx, "new-project-add-people"),
         "a personal project has only its owner"
@@ -233,12 +246,12 @@ fn only_me_hides_people_and_sends_a_personal_project(cx: &mut TestAppContext) {
     submit(&workspace, cx);
     let create = write(
         &backend,
-        "/v1/projects",
+        PROBE_PATH,
         Ok(json!({"id": "sp", "name": "Spikes", "ownerKind": "person", "repos": []})),
         cx,
     );
     assert_eq!(create.body, Some(json!({"name": "Spikes", "ownerKind": "person"})));
-    write(&backend, "/v1/projects/sp/repos/github%3A1", Ok(json!({})), cx);
+    write(&backend, &repo("sp", "github:1"), Ok(json!({})), cx);
     assert!(
         project_writes(&backend).iter().all(|path| !path.contains("/members/")),
         "no member is added"
@@ -265,13 +278,11 @@ fn offline_create_is_off_with_the_reason_and_nothing_is_queued(cx: &mut TestAppC
     cx.run_until_parked();
     type_name(&workspace, "Checkout", cx);
     submit(&workspace, cx);
-    assert!(!writes(&backend, "/v1/projects"), "nothing is sent offline");
-    workspace.read_with(cx, |workspace, cx| {
-        assert_eq!(
-            workspace.new_project_blocked(cx),
-            Some("You're offline. Create waits until Nexus reconnects.")
-        );
-    });
+    assert!(!writes(&backend, PROBE_PATH), "nothing is sent offline");
+    assert_eq!(
+        blocked(&workspace, cx),
+        Some("You're offline. Create waits until Nexus reconnects.")
+    );
     assert!(drawn(cx, "new-project"));
 }
 
@@ -282,7 +293,7 @@ fn an_answer_for_another_account_is_dropped(cx: &mut TestAppContext) {
     open(&workspace, &backend, cx);
     type_name(&workspace, "Checkout", cx);
     submit(&workspace, cx);
-    let left = backend.take_verb(crate::gateway::Verb::Post, "/v1/projects");
+    let left = backend.take_verb(Verb::Post, PROBE_PATH);
     // Another organization meanwhile.
     crate::projects_mode::save(&scope("create-b", "p1"), Mode::Gateway).unwrap();
     *backend.marker.lock().unwrap() = Some("account-b".into());
@@ -291,9 +302,9 @@ fn an_answer_for_another_account_is_dropped(cx: &mut TestAppContext) {
     let _ = left.answer.send(made("chk", "Checkout"));
     cx.run_until_parked();
     assert!(names(&workspace, cx).is_empty(), "A's project never shows in B");
-    workspace.read_with(cx, |workspace, _| {
-        assert!(workspace.new_project.is_none(), "the dialog went with its account");
-        assert!(workspace.project_store.ops.creating.is_none());
+    assert!(!is_open(&workspace, cx), "the dialog went with its account");
+    workspace.read_with(cx, |workspace, cx| {
+        assert!(workspace.projects_mode.read(cx).creating().is_none());
     });
     assert!(
         project_writes(&backend).iter().all(|path| !path.contains("/repos/")),
@@ -308,9 +319,9 @@ fn local_mode_keeps_its_own_new_project(cx: &mut TestAppContext) {
     answer(&backend, PROBE_PATH, refused(404, "not_found"), cx);
     workspace.update_in(cx, |workspace, window, cx| workspace.open_new_project(window, cx));
     cx.run_until_parked();
-    workspace.read_with(cx, |workspace, _| {
-        assert_eq!(workspace.projects_mode.mode(), Mode::Local);
-        assert!(workspace.new_project.is_none(), "no dialog in Local mode");
+    workspace.read_with(cx, |workspace, cx| {
+        assert_eq!(workspace.projects_mode.read(cx).mode(), Mode::Local);
+        assert!(workspace.groups.new_project.is_none(), "no dialog in Local mode");
         assert!(workspace.groups.adding.is_some(), "today's name field");
     });
     assert!(!drawn(cx, "new-project"));
@@ -321,7 +332,7 @@ fn local_mode_keeps_its_own_new_project(cx: &mut TestAppContext) {
         cx.notify();
     });
     assert!(!drawn(cx, "project-new-offline"));
-    assert!(!waits(&backend, "/v1/github/repositories"));
+    assert!(!waits(&backend, LINKED_REPOS));
 }
 
 /// Every part of the dialog, drawn: a part that sets a second hover style panics only when drawn.
@@ -332,17 +343,14 @@ fn every_state_of_the_dialog_draws(cx: &mut TestAppContext) {
     workspace.update_in(cx, |workspace, window, cx| workspace.open_new_project(window, cx));
     cx.run_until_parked();
     draw(cx);
-    answer(&backend, "/v1/github/repositories", Ok(json!({"repositories": []})), cx);
-    answer(&backend, "/v1/orgs/members", Ok(people()), cx);
-    answer(&backend, "/v1/teams", Ok(teams()), cx);
+    answer(&backend, LINKED_REPOS, Ok(json!({"repositories": []})), cx);
+    answer(&backend, ORG_MEMBERS, Ok(people()), cx);
+    answer(&backend, TEAMS, Ok(teams()), cx);
     assert!(drawn(cx, "new-project-no-repos"));
-    workspace.update_in(cx, |workspace, window, cx| {
-        workspace.toggle_new_project_picker(Picker::People, window, cx);
-        cx.notify();
-    });
+    toggle_picker(&workspace, Picker::People, cx);
     assert!(drawn(cx, "new-project-people-picker"));
     type_name(&workspace, "Checkout", cx);
     submit(&workspace, cx);
     assert!(drawn(cx, "new-project-note"), "the step being saved");
-    write(&backend, "/v1/projects", made("chk", "Checkout"), cx);
+    write(&backend, PROBE_PATH, made("chk", "Checkout"), cx);
 }

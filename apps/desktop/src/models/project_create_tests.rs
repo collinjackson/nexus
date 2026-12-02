@@ -1,4 +1,5 @@
 use super::*;
+use nexus_client::projects;
 use serde_json::json;
 
 fn refused(status: u16, code: &str) -> nexus_client::Error {
@@ -97,13 +98,14 @@ fn a_create_is_the_project_then_its_repos_then_its_members() {
         create_body(&draft.name, Owner::Company, false),
         json!({"name": "Checkout"})
     );
-    let (verb, path, body) = step_call(&made[1], "p 1").unwrap();
-    assert_eq!(
-        (verb, path.as_str(), body),
-        (Verb::Put, "/v1/projects/p%201/repos/github%3A1", None)
-    );
-    let (_, path, body) = step_call(&made[2], "p1").unwrap();
-    assert_eq!(path, "/v1/projects/p1/members/user/carol");
+    let body = create_body("Checkout", Owner::Company, false);
+    let (verb, path, sent) = step_call(&made[0], None, Some(body.clone())).unwrap();
+    assert_eq!((verb, path.as_str(), sent), (Verb::Post, projects::LIST, Some(body)));
+    assert_eq!(step_call(&made[1], None, None), None, "a later step needs the project");
+    let (verb, path, body) = step_call(&made[1], Some("p 1"), None).unwrap();
+    assert_eq!((verb, path, body), (Verb::Put, projects::repo("p 1", "github:1"), None));
+    let (_, path, body) = step_call(&made[2], Some("p1"), None).unwrap();
+    assert_eq!(path, projects::member("p1", "user", "carol"));
     assert_eq!(body, Some(json!({"role": "member"})));
 }
 

@@ -3,17 +3,19 @@
 //! older). Any other answer keeps the mode saved for that organization, or Local mode when none is. The mode is saved
 //! per Gateway, person and organization, so the next start draws it at once, before the probe answers.
 //!
-//! In Local mode the project cloud parts (Members, Setup, Secrets, the status chip, cloud by default) are drawn but
-//! unavailable, with one quiet line. Repository cloud sessions work in both modes.
+//! [`ProjectsMode`] is one window's model of it. The window reads it and redraws when it changes. In Local mode the
+//! project cloud parts (Members, Setup, Secrets, the status chip, cloud by default) are drawn but unavailable, with one
+//! quiet line (`workspace/projects_mode.rs`). Repository cloud sessions work in both modes.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
+use gpui_kit::{Context, EventEmitter, Task};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// The probe's path. A list read: the Gateway answers it with the organization's projects when projects are on.
-pub const PROBE_PATH: &str = "/v1/projects";
+use super::gateway_projects::{ProjectStore, ProjectsGateway};
 
 /// How long the probe may wait. Past it, the saved mode stays.
 pub const PROBE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(15);
@@ -32,6 +34,142 @@ pub enum Mode {
 impl Mode {
     pub fn gateway(self) -> bool {
         self == Mode::Gateway
+    }
+}
+
+/// One window's mode: for which account it is, the probe running for it, and the Gateway's projects that the same
+/// probe reads (`gateway_projects.rs`).
+#[derive(Default)]
+pub struct ProjectsMode {
+    pub(super) scope: Option<String>,
+    pub(super) mode: Mode,
+    pub(super) probe: Option<Task<()>>,
+    /// The Gateway the last probe went to: a refresh the model starts itself reads it again.
+    pub(super) gateway: Option<Rc<dyn ProjectsGateway>>,
+    /// The projects the sidebar lists in Gateway mode.
+    pub(super) store: ProjectStore,
+}
+
+/// What the window does when the model changes, beyond a redraw.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProjectsEvent {
+    /// A Gateway list was taken: the links of this computer's folders follow (`ProjectsMode::link`).
+    Listed,
+    /// Another account or organization, or projects turned off: New project's dialog and Import's sheet go with it.
+    Reset,
+    /// New project saved Gateway project `id` with nothing missing (`project_writes.rs`): the dialog closes and the
+    /// group opens.
+    Made(String),
+}
+
+impl EventEmitter<ProjectsEvent> for ProjectsMode {}
+
+impl ProjectsMode {
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    /// The Gateway, person and organization the mode is for ([`scope`]).
+    pub fn scope(&self) -> Option<&str> {
+        self.scope.as_deref()
+    }
+
+    #[cfg(test)]
+    pub fn probing(&self) -> bool {
+        self.probe.is_some()
+    }
+
+    /// Signed out or on another Gateway: the next account read probes again, and nothing of this one's projects shows.
+    pub fn forget(&mut self) {
+        self.scope = None;
+        self.probe = None;
+        self.gateway = None;
+        self.store.forget();
+    }
+
+    /// The account was read, for `scope` ([`scope`]). Another account or organization draws its saved mode and list at
+    /// once, then probes once through `gateway`. No Gateway (no account) probes nothing.
+    pub fn account_read(
+        &mut self,
+        scope: Option<String>,
+        gateway: Option<Rc<dyn ProjectsGateway>>,
+        cx: &mut Context<Self>,
+    ) {
+        if scope.is_some() && scope == self.scope {
+            return;
+        }
+        self.scope = scope.clone();
+        self.mode = scope.as_deref().and_then(load).unwrap_or_default();
+        self.probe = None;
+        // The list saved for this account draws at once; the probe reads it again.
+        self.load_snapshot(gateway.as_deref());
+        cx.emit(ProjectsEvent::Reset);
+        cx.notify();
+        self.start_probe(gateway, cx);
+    }
+
+    /// Signed in, before the account is read: `remembered`, the account this sign-in was last in ([`remembered`]),
+    /// draws its saved mode and list at once, and the probe reads them again. Offline, its account read fails, and this
+    /// is what shows. The account read takes over when it arrives (the same scope keeps all of it).
+    pub fn signed_in(
+        &mut self,
+        remembered: Option<String>,
+        gateway: Option<Rc<dyn ProjectsGateway>>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.scope.is_some() {
+            return;
+        }
+        let Some(scope) = remembered else {
+            return;
+        };
+        self.mode = load(&scope).unwrap_or_default();
+        self.scope = Some(scope);
+        self.load_snapshot(gateway.as_deref());
+        cx.emit(ProjectsEvent::Reset);
+        cx.notify();
+        self.start_probe(gateway, cx);
+    }
+
+    /// Read the list again through `gateway`, unless a read is on its way.
+    pub fn refresh(&mut self, gateway: Option<Rc<dyn ProjectsGateway>>, cx: &mut Context<Self>) {
+        if self.probe.is_none() {
+            self.start_probe(gateway, cx);
+        }
+    }
+
+    /// One read of `GET /v1/projects`: it decides the mode and, in Gateway mode, is the list.
+    fn start_probe(&mut self, gateway: Option<Rc<dyn ProjectsGateway>>, cx: &mut Context<Self>) {
+        self.gateway = gateway;
+        let (Some(scope), Some(gateway)) = (self.scope.clone(), self.gateway.clone()) else {
+            return;
+        };
+        let request = gateway.list();
+        let deadline = cx.background_executor().timer(PROBE_DEADLINE);
+        self.probe = Some(cx.spawn(async move |this, cx| {
+            let answer = match futures::future::select(request, Box::pin(deadline)).await {
+                futures::future::Either::Left((answer, _)) => Some(answer),
+                futures::future::Either::Right(_) => None,
+            };
+            let _ = this.update(cx, |this, cx| this.probed(&scope, answer, cx));
+        }));
+    }
+
+    /// The probe answered for `scope` (None: past its deadline). An answer for an account or organization left
+    /// meanwhile is dropped.
+    fn probed(&mut self, scope: &str, answer: Option<nexus_client::Result<Value>>, cx: &mut Context<Self>) {
+        if self.scope.as_deref() != Some(scope) {
+            return;
+        }
+        self.probe = None;
+        if let Some(mode) = answer.as_ref().and_then(from_probe) {
+            if let Err(error) = save(scope, mode) {
+                eprintln!("nexus-desktop-gpui: projects mode: {error}");
+            }
+            self.mode = mode;
+        }
+        self.listed(answer.as_ref(), cx);
+        cx.notify();
     }
 }
 
