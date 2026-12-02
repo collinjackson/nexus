@@ -17,7 +17,7 @@ use super::new_project::{DialogEvent, NewProjectDialog};
 use super::project_import_run::{ImportEvent, ImportSheet};
 use super::project_import_view::{OnClick, gap_line, local_head, local_head_menu, offer_card};
 use super::sidebar::{ROW, ROW_TEXT, hint, note, small_button};
-use super::{SettingsSection, Workspace, glyph};
+use super::{SettingsSection, View, Workspace, glyph};
 use crate::code;
 use crate::code::CodeProject;
 use crate::i18n::tr;
@@ -234,7 +234,10 @@ impl Workspace {
 
     /// A new chat that lands in a plain project.
     pub(super) fn new_chat_in(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.new_chat(window, cx);
+        if !matches!(self.view, View::NewCode) {
+            self.new_plain_session(window, cx);
+        }
+        self.code_form.plain = true;
         self.groups.pending = Some(Home::Plain(id));
     }
 
@@ -890,6 +893,7 @@ mod tests {
             sessions: Vec::new(),
             machine: machine.map(String::from),
             added_at: 0,
+            empty_workspace: false,
         }
     }
 
