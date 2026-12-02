@@ -19,7 +19,7 @@ use super::project_import_view::{
     OnClick, gap_line, local_head, local_head_menu, local_offer_foot, local_projects_more, offer_card,
 };
 use super::sidebar::{ROW, ROW_TEXT, hint, note, small_button};
-use super::{SettingsSection, Workspace, glyph};
+use super::{SettingsSection, View, Workspace, glyph};
 use crate::code;
 use crate::code::CodeProject;
 use crate::i18n::tr;
@@ -240,7 +240,10 @@ impl Workspace {
 
     /// A new chat that lands in a plain project.
     pub(super) fn new_chat_in(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.new_chat(window, cx);
+        if !matches!(self.view, View::NewCode) {
+            self.new_plain_session(window, cx);
+        }
+        self.code_form.plain = true;
         self.groups.pending = Some(Home::Plain(id));
     }
 
@@ -704,7 +707,11 @@ impl Workspace {
         let reveal = if menu_open {
             super::folder_motion::Transition::settled(1.)
         } else {
-            self.project_hover_motion.get(&project.id).copied().unwrap_or_default()
+            self.sidebar
+                .project_hover_motion
+                .get(&project.id)
+                .copied()
+                .unwrap_or_default()
         };
         let action_width = 46.;
         let actions = h_flex()
@@ -754,7 +761,8 @@ impl Workspace {
             .on_hover({
                 let id = project.id.clone();
                 cx.listener(move |this, hovered: &bool, _, cx| {
-                    this.project_hover_motion
+                    this.sidebar
+                        .project_hover_motion
                         .entry(id.clone())
                         .or_default()
                         .retarget(if *hovered { 1. } else { 0. }, crate::motion::UI);
@@ -1055,6 +1063,7 @@ mod tests {
             sessions: Vec::new(),
             machine: machine.map(String::from),
             added_at: 0,
+            empty_workspace: false,
         }
     }
 
