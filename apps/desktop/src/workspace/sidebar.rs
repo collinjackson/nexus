@@ -28,6 +28,45 @@ use crate::palette::Palette;
 #[path = "session_name_tests.rs"]
 mod session_name_tests;
 
+/// A row in Recent: a chat, or a session in the empty workspace (`CodeProject::empty_workspace`), which is a session
+/// with no project like a chat is.
+#[derive(Clone, Copy)]
+pub(super) enum RecentRow<'a> {
+    Chat(&'a crate::model::SessionSummary),
+    Code(&'a code::CodeSession),
+}
+
+impl RecentRow<'_> {
+    fn at_ms(&self) -> Option<i64> {
+        match self {
+            RecentRow::Chat(chat) => chat.at_ms,
+            RecentRow::Code(session) => Some(session.updated_at),
+        }
+    }
+
+    pub(super) fn open(&self) -> super::sidebar_filter::Open {
+        match self {
+            RecentRow::Chat(chat) => super::sidebar_filter::Open::Chat(chat.id.clone()),
+            RecentRow::Code(session) => super::sidebar_filter::Open::Code(session.id.clone()),
+        }
+    }
+}
+
+/// Recent's rows, newest first: the chats and the sessions with no project, in one list.
+pub(super) fn recent_rows<'a>(
+    chats: Vec<&'a crate::model::SessionSummary>,
+    loose: Vec<&'a code::CodeSession>,
+) -> Vec<RecentRow<'a>> {
+    let mut rows: Vec<RecentRow<'a>> = chats
+        .into_iter()
+        .map(RecentRow::Chat)
+        .chain(loose.into_iter().map(RecentRow::Code))
+        .collect();
+    // Stable: chats keep their own order among equal times.
+    rows.sort_by_key(|row| std::cmp::Reverse(row.at_ms().unwrap_or(i64::MIN)));
+    rows
+}
+
 /// Rows: 32px high, 13.5px text (`.nav-link`, `.wb-thread`).
 pub(super) const ROW: f32 = 32.;
 pub(super) const ROW_TEXT: f32 = 13.5;
@@ -285,11 +324,11 @@ impl Workspace {
                                     .map(IntoElement::into_any_element),
                             );
                         }
-                        // Then the sidebar's order: one group per project, and Recents (the chats in no project) under
-                        // them, shown only when it has rows.
+                        // Then the sidebar's order: one group per project, and Recents (the chats in no project, and
+                        // the sessions in the empty workspace) under them, shown only when it has rows.
                         groups.push(self.render_projects(palette, window, cx).into_any_element());
                         if self.account_gateway().is_some() {
-                            groups.extend(self.render_recent(palette, cx));
+                            groups.extend(self.render_recent(palette, window, cx));
                         }
                         // The sessions put aside close the projects they come from; the servers start a section of
                         // their own under a hairline (`sidebar_history.rs`, `sidebar_machines.rs`).
@@ -455,20 +494,39 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// Recents: the chats in no project, newest first (`sessions_list.rs`), under the projects. Agent runs, cloud ones
-    /// too, are in their projects, not here. A search shows every matching chat here, filed or not. As the canon's
-    /// Recents, the group shows only when it has rows, or an error to show.
-    fn render_recent(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The sessions in the empty workspace (a session with no project) that Recent lists: all but the snoozed and
+    /// settled ones (the one on screen stays).
+    pub(super) fn loose_sessions(&self) -> Vec<&code::CodeSession> {
+        let now = code::now_ms();
+        self.projects
+            .iter()
+            .filter(|project| project.empty_workspace)
+            .flat_map(|project| project.sessions.iter())
+            .filter(|session| {
+                let open = matches!(&self.view, View::Code(open) if open.id == session.id);
+                session.shown_aside(now, open).is_none()
+            })
+            .collect()
+    }
+
+    /// Recents: the chats in no project and the sessions in the empty workspace, newest first (`sessions_list.rs`),
+    /// under the projects. Agent runs in a project, cloud ones too, are in their projects, not here. A search shows
+    /// every matching chat here, filed or not. As the canon's Recents, the group shows only when it has rows, or an
+    /// error to show.
+    fn render_recent(&self, palette: Palette, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         use super::sessions_list::{self, Link, Step};
         let now = code::now_ms();
         let filtering = self.filtering() && !self.project_filter_open();
-        let matches: Vec<_> = if filtering {
-            self.filter_kept().chats
+        let matches: Vec<RecentRow> = if filtering {
+            let kept = self.filter_kept();
+            recent_rows(kept.chats, kept.loose)
         } else {
-            self.sessions
+            let chats = self
+                .sessions
                 .iter()
                 .filter(|session| self.chat_project(&session.id).is_none())
-                .collect()
+                .collect();
+            recent_rows(chats, self.loose_sessions())
         };
         let total = matches.len();
         let ready = self.sessions_loaded && (self.sessions_error.is_none() || !self.sessions.is_empty());
@@ -476,10 +534,15 @@ impl Workspace {
         let foldable = ready && !filtering && sessions_list::foldable(total);
         let folded = self.recent_folded && foldable;
         let (shown, link) = sessions_list::shown(total, filtering, self.recent_folded, self.sessions_step);
-        let open = |id: &str| matches!(self.view, View::Chat) && self.current.as_deref() == Some(id);
+        let open = |row: &RecentRow| match row {
+            RecentRow::Chat(chat) => {
+                matches!(self.view, View::Chat) && self.current.as_deref() == Some(chat.id.as_str())
+            }
+            RecentRow::Code(session) => matches!(&self.view, View::Code(open) if open.id == session.id),
+        };
         // Folded, the open chat stays in sight even when it is older than the four.
         let kept_open = folded
-            .then(|| matches.iter().skip(shown).find(|session| open(&session.id)).copied())
+            .then(|| matches.iter().skip(shown).find(|row| open(row)).copied())
             .flatten();
         let hidden = total - shown - usize::from(kept_open.is_some());
         let head = group_head(tr("Recents"), palette).id("recent-head").gap(px(4.));
@@ -526,16 +589,22 @@ impl Workspace {
         let headed = sessions_list::headed(total, filtering, self.recent_folded);
         let mut last_age = None;
         let mut rows: Vec<AnyElement> = Vec::new();
-        for session in listed {
+        for entry in listed {
             if headed {
-                let age = sessions_list::local_age(session.at_ms, now);
+                let age = sessions_list::local_age(entry.at_ms(), now);
                 if last_age != Some(age) {
                     rows.push(age_heading(age.label(), palette).into_any_element());
                     last_age = Some(age);
                 }
             }
-            let row = self.render_chat_row(session, false, now, palette, cx);
-            rows.push(self.filter_cursor_mark(row, &super::sidebar_filter::Open::Chat(session.id.clone()), palette));
+            let row = match entry {
+                RecentRow::Chat(chat) => self.render_chat_row(chat, false, now, palette, cx),
+                // Depth 1 draws it at Recent's 8px, as a chat's row, not at a project's 24px.
+                RecentRow::Code(session) => {
+                    self.render_session_row_at(session, 1, false, None, now, palette, window, cx)
+                }
+            };
+            rows.push(self.filter_cursor_mark(row, &entry.open(), palette));
         }
         let group = group.children(rows).when_some(link, |group, link| {
             group.child(
@@ -593,7 +662,9 @@ impl Workspace {
         } else {
             self.render_cloud_projects(palette, cx)
         };
-        if self.projects.is_empty() && self.groups.groups.projects.is_empty() && new_field.is_none() {
+        // The empty workspace is no project: its sessions are in Recent.
+        let no_projects = self.projects.iter().all(|project| project.empty_workspace);
+        if no_projects && self.groups.groups.projects.is_empty() && new_field.is_none() {
             if !cloud.is_empty() {
                 return group.children(cloud);
             }
@@ -617,6 +688,7 @@ impl Workspace {
             // last read from its machine, with a moon on each (`cloud_session_mark`).
             self.projects
                 .iter()
+                .filter(|project| !project.empty_workspace)
                 .map(|project| {
                     // The open session stays in its project while it is on screen, as the Nexus app keeps it, unless it
                     // is settled: that one stays under "Settled" (`CodeSession::shown_aside`).
@@ -1182,7 +1254,6 @@ impl Workspace {
                             .hover(|style| style.bg(palette.hover))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.toggle_overlay(Overlay::PersonMenu);
-                                this.overlay.close_model_menu();
                                 cx.notify();
                             }))
                             .child(
