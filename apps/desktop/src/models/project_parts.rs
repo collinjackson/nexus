@@ -122,6 +122,14 @@ pub enum Which {
 
 impl ProjectsMode {
     /// Project `id`'s page, once a tab of it opened.
+    /// The person the projects are read for: the scope's middle part (`projects_mode::scope`), the person's id, else
+    /// the API key's user. None before an account is read.
+    pub fn person(&self) -> Option<String> {
+        let mut parts = self.scope()?.rsplitn(3, '|');
+        let _org = parts.next()?;
+        parts.next().filter(|person| !person.is_empty()).map(String::from)
+    }
+
     pub fn page(&self, id: &str) -> Option<&Page> {
         self.store.parts.pages.get(id)
     }

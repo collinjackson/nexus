@@ -65,10 +65,8 @@ impl Workspace {
             }
         };
         let org = self.org_shown();
-        let person = self
-            .account
-            .as_ref()
-            .and_then(|account| account.person_id.clone().or_else(|| account.user_id.clone()));
+        // From the projects model, not the window's account field, which moves between shapes of `Workspace`.
+        let person = self.projects_mode.read(cx).person();
         let mode = self.projects_mode.clone();
         let under = self.view_key();
         let row = row.to_string();
