@@ -77,6 +77,12 @@ impl TextCards {
 /// The card's message once Messages opened. macOS does not say whether the person sent it.
 const OPENED: &str = "Opened in Messages. Send it there.";
 const CANCELLED: &str = "You cancelled this text.";
+const ADDING_LINK: &str = "Adding your referral link…";
+
+/// Whether the card's text is final: a text is; an invitation once the referral link was read, found or not.
+fn link_ready(invite: bool, link: &Link) -> bool {
+    !invite || matches!(link, Link::Read(_))
+}
 
 impl AgentPage {
     /// Start each new card of the thread: check contacts access with no prompt, and read the referral link once for an
@@ -164,6 +170,8 @@ impl AgentPage {
         };
         let (prepared, link_missing) = words::text_to_send(card_text, link);
         let link_missing = link_missing && matches!(self.texts.link, Link::Read(_));
+        // An invitation waits for the referral link, so neither Send nor Edit takes the text without it.
+        let waiting = !link_ready(card_text.invite, &self.texts.link);
         let text = self.texts.drafts.get(&key).cloned().unwrap_or(prepared);
         let editor = self.texts.editing.get(&key).cloned();
         let step = self.texts.steps.get(&key).cloned().unwrap_or(Step::Checking);
@@ -230,10 +238,7 @@ impl AgentPage {
                                 },
                             )),
                         )
-                        .child(
-                            primary_pill(("agent-text-open", id), "Open Messages", palette)
-                                .on_click(cx.listener(move |page, _, _, cx| page.send_text(key, None, &body_text, cx))),
-                        ),
+                        .child(open_messages_pill(id, key, body_text, waiting, palette, cx)),
                 )
             }
             Step::NoMatch => {
@@ -243,12 +248,7 @@ impl AgentPage {
                     palette,
                 ))
                 .child(message(palette))
-                .child(
-                    h_flex().child(
-                        primary_pill(("agent-text-open", id), "Open Messages", palette)
-                            .on_click(cx.listener(move |page, _, _, cx| page.send_text(key, None, &body_text, cx))),
-                    ),
-                )
+                .child(h_flex().child(open_messages_pill(id, key, body_text, waiting, palette, cx)))
             }
             Step::Choose(matches) => {
                 card.child(small(format!("Which {to}?"), palette))
@@ -281,7 +281,7 @@ impl AgentPage {
                 let others = matches.iter().map(|found| found.phones.len()).sum::<usize>() > 1;
                 let number = phone.number.clone();
                 let editing = editor.is_some();
-                let send = (!text.trim().is_empty() && !editing).then(|| text.clone());
+                let send = (!text.trim().is_empty() && !editing && !waiting).then(|| text.clone());
                 card.child(fact(
                     "To",
                     format!("{name} · {} {}", phone.label, phone.number),
@@ -303,6 +303,7 @@ impl AgentPage {
                     )
                 })
                 .child(message(palette))
+                .when(waiting, |card| card.child(small(ADDING_LINK, palette)))
                 .when(link_missing, |card| {
                     card.child(small(
                         "Your referral link isn't available now, so the text goes without it.",
@@ -312,11 +313,15 @@ impl AgentPage {
                 .child(
                     h_flex()
                         .gap(px(8.))
-                        .child(
-                            pill(("agent-text-edit", id), if editing { "Done" } else { "Edit" }, palette).on_click(
-                                cx.listener(move |page, _, window, cx| page.toggle_text_edit(key, window, cx)),
-                            ),
-                        )
+                        .child(if waiting {
+                            quiet_pill(("agent-text-edit", id), "Edit", palette).into_any_element()
+                        } else {
+                            pill(("agent-text-edit", id), if editing { "Done" } else { "Edit" }, palette)
+                                .on_click(
+                                    cx.listener(move |page, _, window, cx| page.toggle_text_edit(key, window, cx)),
+                                )
+                                .into_any_element()
+                        })
                         .child(pill(("agent-text-cancel", id), "Cancel", palette).on_click(cx.listener(
                             move |page, _, _, cx| {
                                 page.texts.editing.remove(&key);
@@ -372,6 +377,24 @@ impl AgentPage {
         self.texts.steps.insert(key, Step::Ended(OPENED));
         cx.notify();
     }
+}
+
+/// Open Messages with no recipient, where the person picks who gets the text. Quiet while an invitation waits for its
+/// link.
+fn open_messages_pill(
+    id: usize,
+    key: Key,
+    text: String,
+    waiting: bool,
+    palette: Palette,
+    cx: &mut Context<AgentPage>,
+) -> AnyElement {
+    if waiting {
+        return quiet_pill(("agent-text-open", id), "Open Messages", palette).into_any_element();
+    }
+    primary_pill(("agent-text-open", id), "Open Messages", palette)
+        .on_click(cx.listener(move |page, _, _, cx| page.send_text(key, None, &text, cx)))
+        .into_any_element()
 }
 
 /// One contact with one number goes straight to the approval; else the person chooses.
@@ -457,6 +480,16 @@ mod tests {
             found_step(vec![found("1", &["555"]), found("2", &["557"])]),
             Step::Choose(_)
         ));
+    }
+
+    #[test]
+    fn an_invitation_waits_for_the_referral_link_and_a_text_does_not() {
+        assert!(link_ready(false, &Link::Reading));
+        assert!(!link_ready(true, &Link::NotRead));
+        assert!(!link_ready(true, &Link::Reading));
+        // Read, with or without a link: the card then sends, and says when the link is missing.
+        assert!(link_ready(true, &Link::Read(None)));
+        assert!(link_ready(true, &Link::Read(Some("https://nexus.inc/r/x".into()))));
     }
 
     #[test]
