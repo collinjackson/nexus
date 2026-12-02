@@ -61,6 +61,10 @@ mod project_import_run;
 #[cfg(test)]
 mod project_import_tests;
 mod project_import_view;
+mod project_page;
+mod project_page_open;
+#[cfg(test)]
+mod project_page_tests;
 mod projects_mode;
 mod setup_fix;
 mod share_ui;
@@ -739,6 +743,8 @@ pub struct Workspace {
     setup: setup_fix::FixState,
     /// The open page of `pages/`, as a place or a section of Settings.
     native_page: Option<(crate::pages::PageId, AnyView)>,
+    /// The project page over the main area (`project_page_open.rs`).
+    project_page: Option<(Entity<project_page::ProjectPage>, Subscription)>,
     models_page: models_view::ModelsState,
     library_search: Entity<InputState>,
     /// The library row being opened, until its page or text arrives.
@@ -1345,6 +1351,7 @@ impl Workspace {
             settings: settings_view::SettingsState::new(window, cx),
             setup: Default::default(),
             native_page: None,
+            project_page: None,
             assistant: Default::default(),
             accounts: Default::default(),
             models_page: models_view::ModelsState::new(window, cx),
@@ -4584,6 +4591,9 @@ impl Workspace {
     ) -> AnyElement {
         if self.connection_open() {
             return self.render_first_connection(palette, cx);
+        }
+        if let Some(page) = self.render_project_page(cx) {
+            return page;
         }
         self.follow_session_start(window, cx);
         self.refresh_code_find(cx);

@@ -164,7 +164,7 @@ impl Workspace {
             })),
         };
         let offline = self.projects_offline(cx);
-        let cloud = super::projects_mode::cloud_parts(self.project_cloud(cx), offline, palette);
+        let cloud = super::projects_mode::cloud_parts(self.project_link(&lead.id, cx), palette);
         super::gateway_rows::project_actions(lead, offline, cloud, actions, palette)
     }
 
@@ -801,8 +801,7 @@ impl Workspace {
             .child(div().flex_1().min_w(px(0.)).truncate().child(project.name.clone()))
             // The cloud status slot (`projects_mode.rs`), greyed while projects are off, as on a Code project.
             .children(super::projects_mode::status_slot(
-                self.project_cloud(cx),
-                &project.id,
+                self.project_link(&project.id, cx),
                 palette,
             ))
             .when(!chats.is_empty(), |row| {

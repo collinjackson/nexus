@@ -1,7 +1,11 @@
-//! The project cloud parts that the projects mode (`models/projects_mode.rs`) decides. In Local mode they are drawn
-//! greyed with one quiet line and do nothing. In Gateway mode they are drawn enabled; they open nothing yet.
+//! The project cloud parts that the projects mode (`models/projects_mode.rs`) decides: the project menu's Members,
+//! Setup and Secrets, which open the project page (`project_page/`), and the row's setup status chip. In Local mode the
+//! chip is greyed with one quiet line, and the menu rows open the page with every write off.
 //!
-//! Each part takes the window's [`Cloud`] (`Workspace::project_cloud`, `org_scope.rs`): `None` draws nothing.
+//! The menu and the chip take the row's [`CloudLink`] (`Workspace::project_link`, `project_page_open.rs`): `None` draws
+//! nothing. The run-location row takes the window's [`Cloud`] (`Workspace::project_cloud`, `org_scope.rs`).
+
+use std::rc::Rc;
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::tooltip::Tooltip;
@@ -9,7 +13,10 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::project_page::Tab;
 use crate::gateway::Account;
+use crate::models::project_parts_parse::Setup;
+use crate::models::project_store::SetupStatus;
 use crate::models::projects_mode::{Mode, unavailable_line};
 use crate::palette::Palette;
 
@@ -59,6 +66,7 @@ struct Part {
     id: &'static str,
     icon: Lucide,
     label: &'static str,
+    tab: Tab,
 }
 
 const MENU_PARTS: [Part; 3] = [
@@ -66,39 +74,54 @@ const MENU_PARTS: [Part; 3] = [
         id: "project-members",
         icon: Lucide::Users,
         label: "Members",
+        tab: Tab::Members,
     },
     Part {
         id: "project-setup",
         icon: Lucide::Wrench,
         label: "Setup",
+        tab: Tab::Setup,
     },
     Part {
         id: "project-secrets",
         icon: Lucide::KeyRound,
         label: "Secrets",
+        tab: Tab::Secrets,
     },
 ];
 
-/// A project's menu: Members, Setup and Secrets, after a divider; greyed with the line in Local mode, and with the
-/// reason while `offline` in Gateway mode (`models/gateway_projects.rs`).
-pub(super) fn cloud_parts(cloud: Option<Cloud>, offline: bool, palette: Palette) -> Option<AnyElement> {
-    let off = cloud?
-        .unavailable()
-        .or_else(|| offline.then(|| super::gateway_rows::OFFLINE_REASON.into()));
+/// What a project row's cloud parts need (`Workspace::project_link`, `project_page_open.rs`): how they are drawn, the
+/// chip's setup answer, and what opens the project page on a tab. None for a row with nothing to open: no account in
+/// Local mode, or, in Gateway mode, a folder in no Gateway project.
+#[derive(Clone)]
+pub(super) struct CloudLink {
+    pub cloud: Cloud,
+    /// Gateway mode: the project's last setup answer, once read.
+    pub setup: Option<Setup>,
+    /// The row's id, for the chip's element id.
+    pub row: String,
+    pub open: Rc<dyn Fn(Tab, &mut Window, &mut App)>,
+}
+
+/// A project's menu: Members, Setup and Secrets, after a divider. Each opens the project page on its tab, in both
+/// modes: offline the page says what it cannot load, and in Local mode it carries the unavailable line.
+pub(super) fn cloud_parts(link: Option<CloudLink>, palette: Palette) -> Option<AnyElement> {
+    let link = link?;
     let rows = MENU_PARTS.iter().map(|part| {
-        let row = if off.is_some() {
-            unavailable(super::sidebar::menu_row_still(part.id, part.icon, part.label, palette))
-        } else {
-            super::sidebar::menu_row(part.id, part.icon, part.label, palette)
-        };
-        // A click does nothing yet in either mode, and never reaches the row under the menu.
-        row.on_click(|_, _, cx| cx.stop_propagation()).into_any_element()
+        let (open, tab, id) = (link.open.clone(), part.tab, part.id);
+        super::sidebar::menu_row(part.id, part.icon, part.label, palette)
+            .debug_selector(move || id.into())
+            .on_click(move |_, window, cx| {
+                // The click never reaches the row under the menu.
+                cx.stop_propagation();
+                open(tab, window, cx);
+            })
+            .into_any_element()
     });
     Some(
         v_flex()
             .child(div().my(px(4.)).h(px(1.)).bg(palette.border))
             .children(rows)
-            .when_some(off, |column, line| column.child(note(line, palette)))
             .into_any_element(),
     )
 }
@@ -130,23 +153,107 @@ pub(super) fn cloud_default_row(cloud: Option<Cloud>, palette: Palette) -> Optio
     })
 }
 
-/// A project row's status chip slot, the size of the chip it will hold. Greyed, with the line as its tooltip, in Local
-/// mode.
-pub(super) fn status_slot(cloud: Option<Cloud>, project: &str, palette: Palette) -> Option<AnyElement> {
-    let off = cloud?.unavailable();
-    let slot = h_flex()
-        .id(SharedString::from(format!("project-status-{project}")))
-        .debug_selector(|| "project-status-slot".into())
+/// A project row's setup status chip (design board CHIP). Cloud ready is a quiet cloud; Needs setup an outlined word;
+/// Verifying an arc and a word; Failed a red dot and a word on a faint red fill. Hover says what it means; a click
+/// opens the page on Setup. Nothing shows until the status is read. In Local mode the slot is greyed, with the line as
+/// its tooltip, and does nothing.
+pub(super) fn status_slot(link: Option<CloudLink>, palette: Palette) -> Option<AnyElement> {
+    let link = link?;
+    let id = SharedString::from(format!("project-status-{}", link.row));
+    if let Some(line) = link.cloud.unavailable() {
+        let slot = h_flex()
+            .id(id)
+            .debug_selector(|| "project-status-slot".into())
+            .flex_none()
+            .size(px(16.))
+            .justify_center()
+            .child(Icon::new(Lucide::Cloud).size(px(12.)).text_color(palette.icon));
+        return Some(
+            unavailable(slot)
+                .tooltip(move |window, cx| Tooltip::new(line.clone()).build(window, cx))
+                .into_any_element(),
+        );
+    }
+    let setup = link.setup?;
+    let status = setup.status?;
+    let tip = chip_tip(&setup);
+    let chip = h_flex()
+        .id(id)
+        .debug_selector(move || format!("project-status-{}", chip_key(status)))
         .flex_none()
-        .size(px(16.))
-        .justify_center()
-        .child(Icon::new(Lucide::Cloud).size(px(12.)).text_color(palette.icon));
-    Some(match off {
-        Some(line) => unavailable(slot)
-            .tooltip(move |window, cx| Tooltip::new(line.clone()).build(window, cx))
-            .into_any_element(),
-        None => slot.into_any_element(),
-    })
+        .h(px(20.))
+        .gap(px(4.))
+        .rounded(px(crate::tokens::radius::INLINE))
+        .text_size(px(11.5))
+        .text_color(palette.muted)
+        .cursor_pointer()
+        .hover(|style| style.bg(palette.selected))
+        .map(|chip| match status {
+            SetupStatus::Ok => chip
+                .w(px(16.))
+                .justify_center()
+                .child(Icon::new(Lucide::Cloud).size(px(12.)).text_color(palette.icon)),
+            SetupStatus::Unknown => chip
+                .px(px(6.))
+                .border_1()
+                .border_color(palette.border)
+                .child("Needs setup"),
+            SetupStatus::Verifying => chip
+                .px(px(6.))
+                .child(Icon::new(Lucide::LoaderCircle).size(px(12.)).text_color(palette.muted))
+                .child("Verifying"),
+            SetupStatus::Failed => chip
+                .px(px(6.))
+                .bg(palette.status_failed.opacity(0.10))
+                .text_color(palette.foreground)
+                .child(div().flex_none().size(px(6.)).rounded(px(3.)).bg(palette.status_failed))
+                .child("Failed"),
+        })
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            (link.open)(Tab::Setup, window, cx);
+        })
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
+    Some(chip.into_any_element())
+}
+
+/// The chip's debug name, for tests.
+fn chip_key(status: SetupStatus) -> &'static str {
+    match status {
+        SetupStatus::Ok => "ready",
+        SetupStatus::Unknown => "needs-setup",
+        SetupStatus::Verifying => "verifying",
+        SetupStatus::Failed => "failed",
+    }
+}
+
+/// What a chip's hover says (board CHIP-TIP).
+pub(super) fn chip_tip(setup: &Setup) -> SharedString {
+    let current = setup.current_version.map(|version| format!("version {version}"));
+    let kept = setup
+        .verified_version
+        .filter(|verified| Some(*verified) != setup.current_version)
+        .map(|verified| format!(" Cloud sessions use version {verified}."));
+    let line = match setup.status {
+        Some(SetupStatus::Ok) => "New cloud sessions start set up.".to_string(),
+        Some(SetupStatus::Unknown) | None => "No checked setup yet.".to_string(),
+        Some(SetupStatus::Verifying) => format!("Checking {}.", current.unwrap_or_else(|| "the setup".into())),
+        Some(SetupStatus::Failed) => {
+            let step = setup
+                .failed_step
+                .as_deref()
+                .map(|step| format!(" at {step}"))
+                .unwrap_or_default();
+            format!(
+                "Setup {} failed{step}.{}",
+                current.unwrap_or_default(),
+                kept.unwrap_or_default()
+            )
+            .replace("Setup  failed", "Setup failed")
+        }
+    };
+    format!("{line} Click to open Setup.").into()
 }
 
 /// The quiet line under unavailable parts: an info icon and muted text, no button, as the team sessions' line. A menu
