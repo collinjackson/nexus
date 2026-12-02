@@ -81,7 +81,7 @@ fn a_plain_project_row_is_a_code_projects_with_a_menu_in_place_of_remove(cx: &mu
         "with no sessions it keeps no count slot, as a Code project"
     );
     // "⋯" opens the same project menu a Code project's does, here with Remove.
-    workspace.update_in(cx, |workspace, _, cx| workspace.toggle_project_menu(&id, cx));
+    workspace.update_in(cx, |workspace, _, cx| workspace.toggle_project_menu(&id, &[], cx));
     cx.run_until_parked();
     workspace.read_with(cx, |workspace, _| {
         assert_eq!(workspace.overlay.project_menu().map(String::as_str), Some(id.as_str()));

@@ -1,7 +1,7 @@
-//! How New project looks (design `pag_efI7bKnKBTc3`, M4): the Add a project shell (520 wide, a fixed top, it fades in
-//! and rises 8 px), a name, Acme or Only me, the repositories as chips with their picker, people and teams with
+//! How New project looks (design `pag_efI7bKnKBTc3`, M4): the Add a project shell (520 wide, centred in the window, it
+//! fades in and rises 8 px), a name, Acme or Only me, the repositories as chips with their picker, people and teams with
 //! theirs, and a footer that is always there. While it saves, the footer names the step; a made project with a step
-//! missing says what, with Retry for only that.
+//! missing says what, with Retry for only that. Local mode adds a Folder field and its own footer.
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::input::Input;
@@ -9,13 +9,14 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::new_project::{Load, Picker};
+use super::glyph;
+use super::new_project::{Load, NewProjectDialog, Picker};
 use super::project_dialog::view::project_button;
-use super::project_writes::StepState;
-use super::{Workspace, glyph};
+use crate::models::project_create::{Access, Candidate, LinkedRepo, MemberRole, Owner, Step, listed_in};
+use crate::models::project_writes::StepState;
 use crate::motion;
+use crate::pages::PageId;
 use crate::palette::Palette;
-use crate::project_create::{Access, Candidate, LinkedRepo, MemberRole, Owner, Step, listed_in};
 use crate::workspace::glass::FloatingGround;
 
 /// A field's label: 12 px, quiet, with an optional word after it.
@@ -50,15 +51,34 @@ pub(super) fn line(
         .child(div().flex_1().min_w(px(0.)).child(text.into()))
 }
 
-/// The overlay and the panel every dialog of this kind uses; `width` is 520 for New project, 600 for Import.
+/// How far a dialog opened at `opened` has come in: 0 when it opens, 1 once `motion::UI_LONG` has passed, eased out.
+/// It counts from the dialog's own open time, not from element state, so a frame that drops that state can't restart
+/// the fade and leave the dialog faint.
+pub(super) fn dialog_reveal(opened: std::time::Instant, now: std::time::Instant) -> f32 {
+    let t = now.saturating_duration_since(opened).as_secs_f32() / motion::UI_LONG.as_secs_f32();
+    if t >= 1. { 1. } else { motion::ease_out(t.max(0.)) }
+}
+
+/// The overlay and the panel every dialog of this kind uses; `width` is 520 for New project, 600 for Import. Centred
+/// in the window. `reveal` (`dialog_reveal`) fades the overlay in and lifts the panel the last 8 px. The shell makes
+/// the panel and lays its ground first, then `content`: on a see-through window the ground is frosted glass, a child
+/// that must paint under the rest, or it blurs and tints the dialog's own text.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn dialog_shell(
     id: &'static str,
+    panel_id: &'static str,
     width: f32,
     palette: Palette,
+    reveal: f32,
+    window: &mut Window,
     on_away: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-    panel: Stateful<Div>,
+    content: impl IntoIterator<Item = AnyElement>,
 ) -> AnyElement {
-    let panel = panel
+    if reveal < 1. {
+        window.request_animation_frame();
+    }
+    let panel = v_flex()
+        .id(panel_id)
         .debug_selector(move || id.into())
         .occlude()
         .relative()
@@ -70,8 +90,9 @@ pub(super) fn dialog_shell(
         .shadow(palette.pop_shadow(palette.border))
         .text_size(px(13.5))
         .text_color(palette.foreground)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-    deferred(motion::fade_in(
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .children(content);
+    deferred(
         div()
             .id(SharedString::from(format!("{id}-overlay")))
             .absolute()
@@ -80,14 +101,13 @@ pub(super) fn dialog_shell(
             .size_full()
             .occlude()
             .bg(palette.scrim)
+            .opacity(reveal)
             .flex()
-            .items_start()
+            .items_center()
             .justify_center()
-            .pt(relative(0.12))
             .on_mouse_down(MouseButton::Left, on_away)
-            .child(motion::arrive(panel, SharedString::from(format!("{id}-arrive")), 8.)),
-        SharedString::from(format!("{id}-fade")),
-    ))
+            .child(panel.top(px(8. * (1. - reveal)))),
+    )
     .with_priority(2)
     .into_any_element()
 }
@@ -208,8 +228,11 @@ fn picker_box(
         .child(
             div()
                 .id(SharedString::from(format!("{id}-rows")))
+                .debug_selector(move || format!("{id}-rows"))
                 .max_h(px(220.))
                 .overflow_y_scroll()
+                // The list scrolls alone: a wheel over it never moves the dialog under it.
+                .on_scroll(|_, _, cx| cx.stop_propagation())
                 .children(rows),
         )
         .children(foot.map(|foot| {
@@ -226,7 +249,9 @@ fn picker_box(
         }))
 }
 
-/// A checkbox: filled with a check when on, faint when it can't be picked.
+/// A checkbox: filled with a check when on, faint when it can't be picked. On, it is the filled control's pair, as the
+/// primary button: `primary` with a `primary_foreground` check. Both are solid; `background` is see-through on a
+/// frosted window and lost the check against the fill.
 pub(super) fn checkbox(on: bool, enabled: bool, palette: Palette) -> Div {
     div()
         .flex_none()
@@ -236,10 +261,10 @@ pub(super) fn checkbox(on: bool, enabled: bool, palette: Palette) -> Div {
         .items_center()
         .justify_center()
         .border_1()
-        .border_color(if on { palette.foreground } else { palette.icon })
+        .border_color(if on { palette.primary } else { palette.icon })
         .when(on, |box_| {
-            box_.bg(palette.foreground)
-                .child(glyph(Lucide::Check, palette.background).size(px(12.)))
+            box_.bg(palette.primary)
+                .child(glyph(Lucide::Check, palette.primary_foreground).size(px(12.)))
         })
         .when(!enabled, |box_| box_.opacity(0.4))
 }
@@ -274,10 +299,17 @@ fn quiet_text(text: impl Into<SharedString>, palette: Palette) -> Div {
         .child(text.into())
 }
 
-impl Workspace {
-    pub(super) fn render_new_project(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let dialog = self.new_project.as_ref()?;
-        let creating = self.project_store.ops.creating.as_ref();
+impl Render for NewProjectDialog {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = crate::pages::palette(cx);
+        self.render_dialog(palette, window, cx)
+    }
+}
+
+impl NewProjectDialog {
+    fn render_dialog(&self, palette: Palette, window: &mut Window, cx: &Context<Self>) -> AnyElement {
+        let reveal = dialog_reveal(self.opened, cx.background_executor().now());
+        let creating = self.mode.read(cx).creating();
         let made = creating.and_then(|creating| creating.project.as_ref());
         let busy = creating.is_some_and(|creating| creating.busy());
         let title: SharedString = match made {
@@ -285,57 +317,54 @@ impl Workspace {
             _ => "New project".into(),
         };
         let body = if made.is_some() && !busy {
-            self.render_new_project_partial(palette, cx)
+            self.render_partial(palette, cx)
         } else {
-            self.render_new_project_form(dialog, busy, palette, cx)
+            self.render_form(busy, palette, cx)
         };
-        let panel = v_flex()
-            .id("new-project-panel")
-            .child(title_row(
+        let content = [
+            title_row(
                 "new-project-close",
                 title,
                 !busy,
                 palette,
-                cx.listener(|this, _, window, cx| this.close_new_project(window, cx)),
-            ))
-            .child(
-                div()
-                    .id("new-project-scroll")
-                    .overflow_y_scroll()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .px(px(24.))
-                    .pb(px(20.))
-                    .child(body),
+                cx.listener(|this, _, window, cx| this.close(window, cx)),
             )
-            .child(self.render_new_project_footer(palette, cx));
-        Some(dialog_shell(
+            .into_any_element(),
+            div()
+                .id("new-project-scroll")
+                .overflow_y_scroll()
+                .flex_1()
+                .min_h(px(0.))
+                .px(px(24.))
+                .pb(px(20.))
+                .child(body)
+                .into_any_element(),
+            self.render_footer(palette, cx),
+        ];
+        dialog_shell(
             "new-project",
+            "new-project-panel",
             520.,
             palette,
-            cx.listener(|this, _, window, cx| this.close_new_project(window, cx)),
-            panel,
-        ))
+            reveal,
+            window,
+            cx.listener(|this, _, window, cx| this.close(window, cx)),
+            content,
+        )
     }
 
-    fn render_new_project_form(
-        &self,
-        dialog: &super::new_project::NewProject,
-        busy: bool,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let creating = self.project_store.ops.creating.as_ref();
+    fn render_form(&self, busy: bool, palette: Palette, cx: &Context<Self>) -> AnyElement {
+        let creating = self.mode.read(cx).creating();
         let refused = creating.and_then(|creating| creating.refused.clone());
         // The name's refusal shows while the field still holds the refused name.
-        let same_name = creating.is_some_and(|creating| creating.draft.name == dialog.name.read(cx).value().trim());
+        let same_name = creating.is_some_and(|creating| creating.draft.name == self.name.read(cx).value().trim());
         let name_refused = refused
             .as_ref()
             .filter(|(_, name)| *name && same_name)
             .map(|(why, _)| why.clone());
         let other_refused = refused.filter(|(_, name)| !*name).map(|(why, _)| why);
-        let personal_org = self.personal_org();
-        let org = self.org_shown();
+        let personal_org = self.who.personal_org;
+        let org = self.who.org.clone();
         let mut body = v_flex().when(busy, |body| body.opacity(0.6));
         body = body.child(label("Name", None, palette).mt(px(8.))).child(
             h_flex()
@@ -354,7 +383,7 @@ impl Workspace {
                     div()
                         .flex_1()
                         .min_w(px(0.))
-                        .child(Input::new(&dialog.name).appearance(false).disabled(busy)),
+                        .child(Input::new(&self.name).appearance(false).disabled(busy)),
                 ),
         );
         if let Some(why) = name_refused {
@@ -363,8 +392,26 @@ impl Workspace {
                     .debug_selector(|| "new-project-name-error".into()),
             );
         }
+        // Local mode: the project is its folder (design L-FOLDER). It follows the name until Choose… picks another.
+        if self.local(cx) {
+            body = body
+                .child(label("Folder", None, palette))
+                .child(self.render_folder(busy, palette, cx));
+            if let Some(why) = self.folder_error.clone() {
+                body = body.child(
+                    line(
+                        "new-project-folder-error",
+                        Lucide::X,
+                        palette.status_failed,
+                        why,
+                        palette,
+                    )
+                    .debug_selector(|| "new-project-folder-error".into()),
+                );
+            }
+        }
         if !personal_org {
-            let company = dialog.owner == Owner::Company;
+            let company = self.owner == Owner::Company;
             body = body.child(label("Belongs to", None, palette)).child(
                 h_flex()
                     .p(px(2.))
@@ -383,7 +430,7 @@ impl Workspace {
                             company,
                             palette,
                         )
-                        .on_click(cx.listener(|this, _, _, cx| this.set_new_project_owner(Owner::Company, cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.set_owner(Owner::Company, cx))),
                     )
                     .child(
                         segment(
@@ -393,7 +440,7 @@ impl Workspace {
                             !company,
                             palette,
                         )
-                        .on_click(cx.listener(|this, _, _, cx| this.set_new_project_owner(Owner::Personal, cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.set_owner(Owner::Personal, cx))),
                     ),
             );
             if !company {
@@ -411,11 +458,11 @@ impl Workspace {
         }
         body = body
             .child(label("Repositories", Some("optional"), palette))
-            .child(self.render_new_project_repos(dialog, palette, cx));
-        if dialog.owner == Owner::Company && !personal_org {
+            .child(self.render_repos(palette, cx));
+        if self.owner == Owner::Company && !personal_org {
             body = body
                 .child(label("People and teams", None, palette))
-                .child(self.render_new_project_members(dialog, palette, cx));
+                .child(self.render_members(palette, cx));
         }
         if let Some(why) = other_refused {
             body = body.child(
@@ -427,16 +474,68 @@ impl Workspace {
         body.into_any_element()
     }
 
-    fn render_new_project_repos(
-        &self,
-        dialog: &super::new_project::NewProject,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let linked = match &dialog.linked {
+    /// Local mode's Folder field: the folder the project will be, home shown as `~`, and Choose… inside it.
+    fn render_folder(&self, busy: bool, palette: Palette, cx: &Context<Self>) -> AnyElement {
+        let shown: SharedString = self
+            .folder(cx)
+            .map(|folder| crate::paths::shown(&folder))
+            .unwrap_or_default()
+            .into();
+        h_flex()
+            .id("new-project-folder")
+            .debug_selector(|| "new-project-folder".into())
+            .h(px(36.))
+            .pl(px(10.))
+            .pr(px(4.))
+            .gap(px(8.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(if self.folder_error.is_some() {
+                palette.status_failed
+            } else {
+                palette.border
+            })
+            .bg(palette.background)
+            .child(glyph(Lucide::Folder, palette.icon).size(px(14.)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .truncate()
+                    .text_color(palette.secondary)
+                    .child(shown),
+            )
+            .child(
+                div()
+                    .id("new-project-folder-choose")
+                    .debug_selector(|| "new-project-folder-choose".into())
+                    .flex_none()
+                    .h(px(28.))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(palette.border)
+                    .text_size(px(12.5))
+                    .when(busy, |button| button.opacity(0.4))
+                    .when(!busy, |button| {
+                        button
+                            .cursor_pointer()
+                            .hover(|style| style.bg(palette.hover))
+                            .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx)))
+                    })
+                    .child("Choose…"),
+            )
+            .into_any_element()
+    }
+
+    fn render_repos(&self, palette: Palette, cx: &Context<Self>) -> AnyElement {
+        let linked = match &self.linked {
             Load::Ready(linked) => linked,
             Load::Loading => {
-                return quiet_text(format!("Reading {}'s repositories…", self.org_shown()), palette).into_any_element();
+                return quiet_text(format!("Reading {}'s repositories…", self.who.org.clone()), palette)
+                    .into_any_element();
             }
             Load::Failed(why) => {
                 return line(
@@ -452,11 +551,11 @@ impl Workspace {
         if linked.is_empty() {
             return self.render_no_linked_repos(palette, cx);
         }
-        let open = dialog.picker == Some(Picker::Repos);
+        let open = self.picker == Some(Picker::Repos);
         let chips = h_flex()
             .flex_wrap()
             .gap(px(6.))
-            .children(dialog.repos.iter().map(|repo| {
+            .children(self.repos.iter().map(|repo| {
                 let picked = repo.clone();
                 chip(
                     SharedString::from(format!("new-project-chip-{}", repo.key)),
@@ -471,7 +570,7 @@ impl Workspace {
                         .id(SharedString::from(format!("new-project-chip-x-{}", repo.key)))
                         .cursor_pointer()
                         .child(glyph(Lucide::X, palette.icon).size(px(12.)))
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_new_project_repo(picked.clone(), cx))),
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_repo(picked.clone(), cx))),
                 )
             }))
             .child(
@@ -486,12 +585,14 @@ impl Workspace {
                 .debug_selector(|| "new-project-add-repo".into())
                 .cursor_pointer()
                 .when(open, |chip| chip.bg(palette.selected))
-                .on_click(cx.listener(|this, _, window, cx| this.toggle_new_project_picker(Picker::Repos, window, cx))),
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_picker(Picker::Repos, window, cx))),
             );
         let mut repos = v_flex().child(chips);
         if open {
-            let query = dialog.search.read(cx).value().to_lowercase();
+            let query = self.search.read(cx).value().to_lowercase();
             let projects = self
+                .mode
+                .read(cx)
                 .gateway_projects()
                 .map(|listed| listed.projects.as_slice())
                 .unwrap_or_default();
@@ -514,14 +615,7 @@ impl Workspace {
                             .text_color(palette.foreground)
                             .cursor_pointer()
                             .child("Connect")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.close_new_project(window, cx);
-                                this.open_settings(
-                                    super::SettingsSection::Page(crate::pages::PageId::Cloud),
-                                    window,
-                                    cx,
-                                );
-                            })),
+                            .on_click(cx.listener(|this, _, window, cx| this.open_settings(PageId::Cloud, window, cx))),
                     )
                     .into_any_element(),
                 );
@@ -530,7 +624,7 @@ impl Workspace {
                 linked
                     .iter()
                     .filter(|repo| query.is_empty() || repo.full_name.to_lowercase().contains(&query))
-                    .map(|repo| self.render_repo_row(dialog, repo, projects, palette, cx)),
+                    .map(|repo| self.render_repo_row(repo, projects, palette, cx)),
             );
             if rows.is_empty() {
                 rows.push(
@@ -542,11 +636,11 @@ impl Workspace {
             }
             let foot = format!(
                 "The repositories {} linked with the Nexus GitHub App.",
-                self.org_shown()
+                self.who.org.clone()
             );
             repos = repos.child(picker_box(
                 "new-project-repo-picker",
-                Input::new(&dialog.search).appearance(false).into_any_element(),
+                Input::new(&self.search).appearance(false).into_any_element(),
                 rows,
                 Some(foot.into()),
                 palette,
@@ -557,15 +651,14 @@ impl Workspace {
 
     fn render_repo_row(
         &self,
-        dialog: &super::new_project::NewProject,
         repo: &LinkedRepo,
-        projects: &[crate::project_store::ProjectSummary],
+        projects: &[crate::models::project_store::ProjectSummary],
         palette: Palette,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let access = self.repo_access(&repo.full_name);
         let readable = access != Access::Unreadable;
-        let picked = dialog.picked_repo(&repo.key);
+        let picked = self.picked_repo(&repo.key);
         let elsewhere = listed_in(projects, &repo.full_name);
         let pick = repo.clone();
         let mut row = pick_row(SharedString::from(format!("new-project-repo-{}", repo.key)), palette)
@@ -598,19 +691,16 @@ impl Workspace {
         } else {
             row.cursor_pointer()
                 .children((!elsewhere.is_empty()).then(|| quiet_text(format!("In {}", elsewhere.join(", ")), palette)))
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle_new_project_repo(pick.clone(), cx)))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_repo(pick.clone(), cx)))
         };
         row.into_any_element()
     }
 
     /// The organization has linked no repositories: an admin is sent to Settings › Repositories; a member is told who
     /// to ask. The project can still be made.
-    fn render_no_linked_repos(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let org = self.org_shown();
-        let admin = self
-            .account
-            .as_ref()
-            .is_some_and(|account| matches!(account.role.as_str(), "owner" | "admin"));
+    fn render_no_linked_repos(&self, palette: Palette, cx: &Context<Self>) -> AnyElement {
+        let org = self.who.org.clone();
+        let admin = self.who.admin;
         v_flex()
             .id("new-project-no-repos")
             .debug_selector(|| "new-project-no-repos".into())
@@ -644,47 +734,27 @@ impl Workspace {
                             palette,
                         )
                         .h(px(28.))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.close_new_project(window, cx);
-                            this.open_settings(
-                                super::SettingsSection::Page(crate::pages::PageId::Repositories),
-                                window,
-                                cx,
-                            );
-                        })),
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.open_settings(PageId::Repositories, window, cx)),
+                        ),
                     ),
                 )
             })
             .into_any_element()
     }
 
-    fn render_new_project_members(
-        &self,
-        dialog: &super::new_project::NewProject,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let you = self
-            .account
-            .as_ref()
-            .map(|account| {
-                if account.name.is_empty() {
-                    account.email.clone()
-                } else {
-                    account.name.clone()
-                }
-            })
-            .unwrap_or_default();
+    fn render_members(&self, palette: Palette, cx: &Context<Self>) -> AnyElement {
+        let you = self.who.name.clone();
         let mut members = v_flex().child(
             pick_row("new-project-you", palette)
                 .child(avatar(&you, false, palette))
                 .child(name_with(you.into(), Some("you".into()), palette))
                 .child(quiet_text("Admin", palette)),
         );
-        for member in &dialog.members {
-            members = members.child(self.render_member_row(dialog, member, palette, cx));
+        for member in &self.members {
+            members = members.child(self.render_member_row(member, palette, cx));
         }
-        let open = dialog.picker == Some(Picker::People);
+        let open = self.picker == Some(Picker::People);
         members = members.child(
             pick_row("new-project-add-people", palette)
                 .debug_selector(|| "new-project-add-people".into())
@@ -699,25 +769,22 @@ impl Workspace {
                         .child(glyph(Lucide::Plus, palette.icon)),
                 )
                 .child("Add people or teams")
-                .on_click(
-                    cx.listener(|this, _, window, cx| this.toggle_new_project_picker(Picker::People, window, cx)),
-                ),
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_picker(Picker::People, window, cx))),
         );
         if open {
-            members = members.child(self.render_people_picker(dialog, palette, cx));
+            members = members.child(self.render_people_picker(palette, cx));
         }
         members.into_any_element()
     }
 
     fn render_member_row(
         &self,
-        dialog: &super::new_project::NewProject,
-        member: &crate::project_create::MemberPick,
+        member: &crate::models::project_create::MemberPick,
         palette: Palette,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let id = member.who.id.clone();
-        let team = member.who.subject == crate::project_create::Subject::Team;
+        let team = member.who.subject == crate::models::project_create::Subject::Team;
         let mut row = pick_row(SharedString::from(format!("new-project-member-{id}")), palette)
             .child(avatar(&member.who.name, team, palette))
             .child(name_with(
@@ -726,7 +793,7 @@ impl Workspace {
                 palette,
             ));
         if member.who.org_admin {
-            let org = self.org_shown();
+            let org = self.who.org.clone();
             row = row.child(quiet_text(format!("Admin of {org}"), palette));
         } else {
             let (menu_id, remove) = (id.clone(), member.who.clone());
@@ -744,20 +811,18 @@ impl Workspace {
                         .text_color(palette.secondary)
                         .child(member.role.label())
                         .child(glyph(Lucide::ChevronDown, palette.icon).size(px(12.)))
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_new_project_role_menu(&menu_id, cx))),
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_role_menu(&menu_id, cx))),
                 )
                 .child(
                     div()
                         .id(SharedString::from(format!("new-project-remove-{id}")))
                         .cursor_pointer()
                         .child(glyph(Lucide::X, palette.icon).size(px(12.)))
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.toggle_new_project_member(remove.clone(), cx)),
-                        ),
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_member(remove.clone(), cx))),
                 );
         }
         let mut block = v_flex().child(row);
-        if dialog.role_menu.as_deref() == Some(id.as_str()) {
+        if self.role_menu.as_deref() == Some(id.as_str()) {
             let choices = [MemberRole::Member, MemberRole::Admin].map(|role| {
                 let id = id.clone();
                 pick_row(
@@ -768,32 +833,24 @@ impl Workspace {
                 .pl(px(38.))
                 .child(checkbox(member.role == role, true, palette))
                 .child(role.label())
-                .on_click(cx.listener(move |this, _, _, cx| this.set_new_project_role(&id, role, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| this.set_role(&id, role, cx)))
             });
             block = block.children(choices);
         }
         block.into_any_element()
     }
 
-    fn render_people_picker(
-        &self,
-        dialog: &super::new_project::NewProject,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let query = dialog.search.read(cx).value().to_lowercase();
+    fn render_people_picker(&self, palette: Palette, cx: &Context<Self>) -> AnyElement {
+        let query = self.search.read(cx).value().to_lowercase();
         let matches = |who: &&Candidate| {
-            !dialog.picked_member(&who.id)
+            !self.picked_member(&who.id)
                 && (query.is_empty()
                     || who.name.to_lowercase().contains(&query)
                     || who.detail.to_lowercase().contains(&query))
         };
-        let you = self
-            .account
-            .as_ref()
-            .and_then(|account| account.person_id.clone().or(account.user_id.clone()));
+        let you = self.who.id.clone();
         let mut rows: Vec<AnyElement> = Vec::new();
-        for (head, list) in [("Teams", &dialog.teams), ("People", &dialog.people)] {
+        for (head, list) in [("Teams", &self.teams), ("People", &self.people)] {
             match list {
                 Load::Loading => rows.push(
                     quiet_text(format!("Reading {}…", head.to_lowercase()), palette)
@@ -825,16 +882,14 @@ impl Workspace {
                     );
                     for who in found {
                         let pick = who.clone();
-                        let team = who.subject == crate::project_create::Subject::Team;
+                        let team = who.subject == crate::models::project_create::Subject::Team;
                         rows.push(
                             pick_row(SharedString::from(format!("new-project-candidate-{}", who.id)), palette)
                                 .cursor_pointer()
                                 .child(avatar(&who.name, team, palette))
                                 .child(div().flex_1().min_w(px(0.)).truncate().child(who.name.clone()))
                                 .child(quiet_text(who.detail.clone(), palette))
-                                .on_click(
-                                    cx.listener(move |this, _, _, cx| this.toggle_new_project_member(pick.clone(), cx)),
-                                )
+                                .on_click(cx.listener(move |this, _, _, cx| this.toggle_member(pick.clone(), cx)))
                                 .into_any_element(),
                         );
                     }
@@ -851,7 +906,7 @@ impl Workspace {
         }
         picker_box(
             "new-project-people-picker",
-            Input::new(&dialog.search).appearance(false).into_any_element(),
+            Input::new(&self.search).appearance(false).into_any_element(),
             rows,
             None,
             palette,
@@ -860,8 +915,8 @@ impl Workspace {
     }
 
     /// A made project with a step missing: what saved, what didn't and why.
-    fn render_new_project_partial(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let Some(creating) = self.project_store.ops.creating.as_ref() else {
+    fn render_partial(&self, palette: Palette, cx: &Context<Self>) -> AnyElement {
+        let Some(creating) = self.mode.read(cx).creating() else {
             return div().into_any_element();
         };
         let mut body = v_flex().debug_selector(|| "new-project-partial".into()).child(
@@ -921,7 +976,7 @@ impl Workspace {
                     )
                     .child(avatar(
                         &member.who.name,
-                        member.who.subject == crate::project_create::Subject::Team,
+                        member.who.subject == crate::models::project_create::Subject::Team,
                         palette,
                     ))
                     .child(div().flex_1().min_w(px(0.)).truncate().child(member.who.name.clone()))
@@ -939,18 +994,18 @@ impl Workspace {
                 }
             }
         }
-        let _ = cx;
+
         body.into_any_element()
     }
 
-    fn render_new_project_footer(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(reason) = self.new_project_local_reason() {
-            return self.render_new_project_local_footer(reason, palette, cx);
+    fn render_footer(&self, palette: Palette, cx: &Context<Self>) -> AnyElement {
+        if let Some(reason) = self.local_reason(cx) {
+            return self.render_local_footer(reason, palette, cx);
         }
-        let creating = self.project_store.ops.creating.as_ref();
+        let creating = self.mode.read(cx).creating();
         let busy = creating.is_some_and(|creating| creating.busy());
         let made = creating.is_some_and(|creating| creating.project.is_some());
-        let offline = self.projects_offline();
+        let offline = self.mode.read(cx).offline();
         let note: Option<(Lucide, SharedString)> =
             if let Some(progress) = creating.and_then(|creating| creating.progress()) {
                 Some((Lucide::LoaderCircle, progress.into()))
@@ -961,12 +1016,7 @@ impl Workspace {
                 ))
             } else if made {
                 None
-            } else if self
-                .new_project
-                .as_ref()
-                .is_some_and(|dialog| dialog.owner == Owner::Company)
-                && !self.personal_org()
-            {
+            } else if self.owner == Owner::Company && !self.who.personal_org {
                 Some((
                     Lucide::Info,
                     "Members see its sessions. GitHub still decides who reads each repo.".into(),
@@ -1006,7 +1056,7 @@ impl Workspace {
             footer = footer
                 .child(
                     project_button("new-project-open", "Open project", false, true, palette)
-                        .on_click(cx.listener(|this, _, window, cx| this.open_partial_project(window, cx))),
+                        .on_click(cx.listener(|this, _, window, cx| this.open_partial(window, cx))),
                 )
                 .child({
                     let enabled = !offline && missing > 0;
@@ -1017,15 +1067,17 @@ impl Workspace {
                         _ => "Retry",
                     };
                     project_button("new-project-retry", label, true, enabled, palette).when(enabled, |button| {
-                        button.on_click(cx.listener(|this, _, _, cx| this.retry_create(cx)))
+                        button.on_click(
+                            cx.listener(|this, _, _, cx| this.mode.update(cx, |mode, cx| mode.retry_create(cx))),
+                        )
                     })
                 });
         } else {
-            let can_create = self.new_project_blocked(cx).is_none();
+            let can_create = self.blocked(cx).is_none();
             footer = footer
                 .child(
                     project_button("new-project-cancel", "Cancel", false, !busy, palette).when(!busy, |button| {
-                        button.on_click(cx.listener(|this, _, window, cx| this.close_new_project(window, cx)))
+                        button.on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
                     }),
                 )
                 .child(
@@ -1037,7 +1089,7 @@ impl Workspace {
                         palette,
                     )
                     .when(can_create, |button| {
-                        button.on_click(cx.listener(|this, _, window, cx| this.submit_new_project(window, cx)))
+                        button.on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
                     }),
                 );
         }
@@ -1046,15 +1098,10 @@ impl Workspace {
 
     /// Local mode's footer (design `pag_efI7bKnKBTc3`, L-DEFAULT): the unavailable line and what a plain project keeps,
     /// then Cancel, "Make it on this computer", and Create greyed as other unavailable parts are.
-    fn render_new_project_local_footer(
-        &self,
-        reason: SharedString,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let here = self.can_make_project_here(cx);
+    fn render_local_footer(&self, reason: SharedString, palette: Palette, cx: &Context<Self>) -> AnyElement {
+        let here = self.can_make_here(cx);
         let note: SharedString = format!(
-            "{reason} On this computer a project keeps only its name: repositories and people wait for cloud projects."
+            "{reason} On this computer a project is its folder: repositories and people wait for cloud projects."
         )
         .into();
         v_flex()
@@ -1081,15 +1128,13 @@ impl Workspace {
                     .gap(px(8.))
                     .child(
                         project_button("new-project-cancel", "Cancel", false, true, palette)
-                            .on_click(cx.listener(|this, _, window, cx| this.close_new_project(window, cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
                     )
                     .child(
-                        project_button("new-project-here", "Make it on this computer", false, here, palette).when(
-                            here,
-                            |button| {
-                                button.on_click(cx.listener(|this, _, window, cx| this.make_project_here(window, cx)))
-                            },
-                        ),
+                        project_button("new-project-here", "Make it on this computer", false, here, palette)
+                            .when(here, |button| {
+                                button.on_click(cx.listener(|this, _, _, cx| this.make_here(cx)))
+                            }),
                     )
                     .child(
                         project_button("new-project-create", "Create project", true, true, palette)
