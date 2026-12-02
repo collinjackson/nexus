@@ -30,7 +30,8 @@ use crate::project_groups::{self, Groups, Home};
 use crate::workspace::MenuTrigger as _;
 use crate::workspace::menu_item_hover;
 
-/// A plain project's menu row that removes it. Its chats go to Recent, as its tooltip says.
+/// A plain project's menu row that removes it. Its chats go to Recent, as its tooltip says. `locales/app.yml` holds
+/// its translations: the scan for untranslated `tr` texts reads literals, not this constant.
 pub(super) const REMOVE_PLAIN: &str = "Remove project";
 
 /// The groups of the organization on screen, and the sidebar's state around them.
