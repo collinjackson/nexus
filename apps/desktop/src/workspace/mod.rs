@@ -78,7 +78,6 @@ pub(crate) mod files_detach;
 pub(crate) use drafts::flush as flush_composer_drafts;
 mod agent_switch;
 mod base_pick;
-mod chat_picker;
 mod code_picker;
 pub(crate) use code_picker::takes_auto;
 mod docs_view;
@@ -126,6 +125,7 @@ pub(crate) mod nexus_sign_in;
 mod no_key;
 #[cfg(test)]
 mod notify_allow_tests;
+mod session_picker;
 pub(crate) use new_code::{local_plan_agent, mode_for_agent};
 mod notice_host;
 mod opencode_rows;
@@ -276,7 +276,7 @@ use gpui_kit::*;
 use crate::backend::Backend;
 use crate::code::{CodeProject, CodeStore};
 use crate::code_run::{CodeEvent, CodeRunner};
-use crate::gateway::{Account, Event};
+use crate::gateway::Event;
 use crate::model::{Message, ModelChoice, SessionSummary};
 use crate::owner::Owner;
 use crate::palette::{Palette, ThemeChoice};
@@ -285,7 +285,6 @@ pub(crate) use code_dock::MODES;
 pub(crate) use code_dock::{menu_box, menu_label, menu_row};
 use code_view::CodeView;
 use mic::MicState;
-use model_menu::MenuRow;
 use settings_view::SettingsSection;
 use transcript::Entry;
 /// The chat's Markdown style, for the Assistant's answers (`pages/agent.rs`).
@@ -470,13 +469,9 @@ pub struct Workspace {
     #[cfg(test)]
     account_view_fixture: bool,
     view: View,
-    /// Who is signed in and in which organization (`GET /v1/tenants/me`).
-    account: Option<Account>,
+    /// The organization this window shows and what belongs to it alone (`org_scope.rs`).
+    org_scope: org_scope::OrgScope,
     terminal_identity: Option<crate::windows::retention::Identity>,
-    /// This window has had an account before: a later sign-in (another Gateway or organization) may open the last
-    /// place again, as a launch's first window does ([`last_place::landing`]).
-    had_account: bool,
-    team_presence: team_presence::TeamPresence,
     /// Unread notifications, for the Inbox row.
     inbox: usize,
     /// Whether this app has an agent API to ask (`nexus_desktop_core::agent::configured`): the sidebar shows the
@@ -493,8 +488,8 @@ pub struct Workspace {
     /// A Code session's pull request form (`pr_form.rs`). Not an overlay: it holds a typed title and description and
     /// a create in flight, so a popup opened over it leaves it. Opening a top bar panel replaces it.
     pr_form: Option<code_title::PrForm>,
-    /// The sidebar's session filter ([`sidebar_filter`]).
-    sidebar_filter: sidebar_filter::SidebarFilter,
+    /// The sidebar's own state: what is folded, hovered, dragged or filtered in it (`sidebar.rs`).
+    sidebar: sidebar::SidebarState,
     /// The panel's Settings, while open: the App choices (`pages/desktop_app.rs`, compact), or none signed out.
     panel_settings: Option<panel_view::PanelSettings>,
     /// The panel's Move here: the chat the app window shows, and the watch on the app windows that keeps it current.
@@ -515,8 +510,6 @@ pub struct Workspace {
     working_times: working_times::WorkingTimes,
     /// The Code session row under the pointer: its actions, and its card once the pointer rests.
     peek: session_peek::Peek,
-    /// The chat row under the pointer: its "…" shows beside its state.
-    hovered_chat: Option<String>,
     code_error: Option<SharedString>,
     code_overview_loaded: bool,
     /// New session opened before the projects were read: it picks Code or a chat again once they are
@@ -530,8 +523,6 @@ pub struct Workspace {
     /// The servers and the cloud machines (`machines.rs`), as the sidebar groups them.
     machine_source: Arc<crate::machines::Machines>,
     servers: Vec<crate::machines::ServerView>,
-    /// The servers whose Retry was pressed and whose new attempt has not ended (`sidebar_machines.rs`).
-    server_retries: HashMap<String, sidebar_machines::ServerRetry>,
     cloud_machines: Vec<crate::machines::CloudView>,
     /// Cloud on the Code screen: the new session's choice, its setup and repository, a machine's end (`cloud_view.rs`).
     cloud_ui: cloud_view::CloudUi,
@@ -561,25 +552,11 @@ pub struct Workspace {
     notices: Entity<notice_host::NoticeHost>,
     /// The other prompts over the window's content (`notice_host.rs`).
     prompts: notice_host::Prompts,
-    /// Projects the person folded in the sidebar.
-    folded_projects: HashSet<String>,
-    /// Projects whose session list is expanded past the default five rows (`sidebar.rs`).
-    project_show_all: HashSet<String>,
     /// The person's own projects and where each chat is filed (`sidebar_groups.rs`).
     groups: sidebar_groups::GroupsState,
-    project_hover_motion: HashMap<String, folder_motion::Transition>,
-    project_fold_motion: HashMap<String, folder_motion::Transition>,
     /// Where a closed Code session menu returns the focus, and its custom snooze field.
     session_anchor: Option<session_menu::SessionAnchor>,
     custom_snooze: Option<session_menu::CustomSnooze>,
-    /// Deleted sessions' rows leaving the sidebar, or coming back when the delete failed (`row_exit.rs`).
-    row_exits: row_exit::RowExits,
-    /// A session row being dragged in the sidebar, and where it would land (`session_drag.rs`).
-    session_drag: session_drag::DragState,
-    /// A project being dragged in the sidebar, and where it would land (`project_drag.rs`).
-    project_drag: project_drag::ProjectDragState,
-    /// The sidebar's session rows, held while the pointer is on the card, and their glides (`sidebar_hold.rs`).
-    sidebar_hold: sidebar_hold::SidebarHold,
     /// The open chat's share sheet, its title being edited in the top bar, and whether it is archived.
     chat_share: Option<Entity<chat_share::ChatShare>>,
     session_share: Option<session_share::SessionShare>,
@@ -587,10 +564,7 @@ pub struct Workspace {
     followed_shares: HashMap<String, session_share::Followed>,
     chat_rename: Option<(Entity<InputState>, Subscription)>,
     chat_archived: bool,
-    /// The sidebar's "Archived" group: whether it is open, and what it holds.
-    archived_open: bool,
-    /// The "Archived" group's fold, drawn as a project's (`project_fold_motion`).
-    archived_fold_motion: folder_motion::Transition,
+    /// What the sidebar's "Archived" group holds.
     archived_chats: Option<Result<Vec<SessionSummary>, String>>,
     archived_code: Vec<crate::code::CodeSession>,
     /// This computer's archived projects, each with Unarchive in the "Archived" group.
@@ -600,12 +574,6 @@ pub struct Workspace {
     fork_points: Option<fork_points::ForkPoints>,
     /// The fork being made: one at a time.
     forking: Option<fork_points::Forking>,
-    /// The sidebar's "Snoozed" and "Settled" groups the person unfolded.
-    open_aside: HashSet<crate::code::Aside>,
-    /// Each "Snoozed" and "Settled" group's fold, drawn as a project's (`project_fold_motion`).
-    aside_fold_motion: HashMap<crate::code::Aside, folder_motion::Transition>,
-    /// Each history head's icon-to-chevron reveal under the pointer (`sidebar_history.rs`), keyed by the group.
-    history_hover_motion: HashMap<&'static str, folder_motion::Transition>,
     /// The sidebar's Add a project popover (Open a folder, Clone a repository), when open.
     clone_form: Option<clone_form::CloneForm>,
     project_dialog: Option<project_dialog::ProjectDialog>,
@@ -617,10 +585,6 @@ pub struct Workspace {
     backdrop: backdrop::Choice,
     /// The moving background's clock and latest frame (`backdrop.rs`).
     backdrop_motion: backdrop::Motion,
-    /// How far the Sessions group is opened: 12, Show more's 50, or all (`sessions_list.rs`).
-    sessions_step: sessions_list::Step,
-    /// The Sessions group is folded to its newest four (`recentFolded`, kept on this computer).
-    recent_folded: bool,
     sessions: Vec<SessionSummary>,
     /// Whether the list came back once; until then the sidebar shows placeholders.
     sessions_loaded: bool,
@@ -634,10 +598,8 @@ pub struct Workspace {
     /// How the open chat's messages load: the loading flag, the warm read and the chats kept built (`warm_chat.rs`).
     chat_open: warm_chat::ChatOpening,
     notice: Option<SharedString>,
-    /// The next turn id and the visible answer. Detached chats retain their own turn ids.
-    turn: u64,
-    asking: Option<u64>,
-    detached_chats: HashMap<u64, live_chat::DetachedChat>,
+    /// The next turn id, the visible answer and the chats kept running off screen (`live_chat.rs`).
+    chat_turns: live_chat::ChatTurns,
     gateway_account_authority: Option<crate::backend::ExecutionAuthority>,
     pending_account_authority: Option<crate::backend::ExecutionAuthority>,
     /// The open chat's Gateway run (`gateway_chat`).
@@ -681,20 +643,14 @@ pub struct Workspace {
     /// The composer's placeholder as last set, to set it only when it changes.
     placeholder: SharedString,
     models: Vec<ModelChoice>,
-    /// `GET /v1/spend` as last read, for the composer's pay notice (`pay_notice.rs`).
-    spend: Option<serde_json::Value>,
-    /// `GET /v1/people/me/budget` as last read: an owner's or admin's own month, for the sidebar's budget card.
-    own_budget: Option<serde_json::Value>,
     /// The free start's price cap per million output tokens, for an owner: the model menu marks what it pays for.
     free_start_max: Option<f64>,
     /// `None` is Auto.
     model: Option<ModelChoice>,
-    /// The model menu's search, the maker its rail shows, whether the older models are unfolded, and the row under
-    /// the cursor.
+    /// The model panel's search, whether it browses every model (P32's All models), and the row under the cursor.
     model_search: Entity<InputState>,
     model_query: String,
-    model_maker: Option<String>,
-    model_older: bool,
+    model_browse: bool,
     model_cursor: usize,
     model_cursor_on_open: bool,
     /// The model panel row whose Who pays select is open; `None` when it is closed.
@@ -714,10 +670,6 @@ pub struct Workspace {
     pull_card: pull_card::PullCard,
     /// The sidebar and the main area as cached views (`pane.rs`).
     panes: Option<(Entity<pane::Pane>, Entity<pane::Pane>)>,
-    /// Where the sidebar's pane put its moving marks, which the Workspace animates over it (`sidebar_marks.rs`).
-    sidebar_marks: sidebar_marks::Marks,
-    /// The cue on the list's edge to a waiting session out of its sight (`sidebar_edge_cue.rs`).
-    sidebar_edge_cue: Entity<sidebar_edge_cue::EdgeCue>,
     /// The chat's and a Code session's transcripts as cached views, so a caret blink does not draw them (`pane.rs`).
     transcripts: pane::Transcripts,
     library: library_view::LibraryState,
@@ -751,10 +703,6 @@ pub struct Workspace {
     navigation_scroll: Option<navigation::ScrollRestore>,
     #[cfg(test)]
     navigation_place_sink: Option<std::rc::Rc<std::cell::RefCell<Vec<crate::paths::LastPlace>>>>,
-    sidebar_open: bool,
-    sidebar_size: sidebar_resize::SidebarSize,
-    /// How often the sidebar was toggled: its animation's id, so each toggle plays once and launch plays none.
-    sidebar_toggles: usize,
     /// The sidebar collapsing onto the sign-in card, by its run (`startup.rs`); None once signed in.
     sign_in_collapse: Option<usize>,
     sign_in_collapses: usize,
@@ -1144,6 +1092,31 @@ impl Workspace {
         let sidebar_filter = sidebar_filter::SidebarFilter::default();
         let sidebar_marks = sidebar_marks::Marks::new(&sidebar_filter.scroll, cx);
         let sidebar_edge_cue = sidebar_edge_cue::EdgeCue::new(&this, &sidebar_marks, &sidebar_filter.scroll, cx);
+        let sidebar = sidebar::SidebarState {
+            filter: sidebar_filter,
+            marks: sidebar_marks,
+            edge_cue: sidebar_edge_cue,
+            hold: Default::default(),
+            open: !panel,
+            size: sidebar_resize::SidebarSize::new(cx),
+            toggles: 0,
+            hovered_chat: None,
+            server_retries: HashMap::new(),
+            folded_projects: HashSet::new(),
+            project_show_all: HashSet::new(),
+            project_hover_motion: HashMap::new(),
+            project_fold_motion: HashMap::new(),
+            row_exits: Default::default(),
+            session_drag: Default::default(),
+            project_drag: Default::default(),
+            archived_open: false,
+            archived_fold_motion: folder_motion::Transition::settled(0.),
+            open_aside: HashSet::new(),
+            aside_fold_motion: HashMap::new(),
+            history_hover_motion: HashMap::new(),
+            sessions_step: Default::default(),
+            recent_folded: crate::paths::recent_folded(),
+        };
         let transcripts = pane::Transcripts::new(&this, &center_pane, cx);
         let mut workspace = Workspace {
             #[cfg(test)]
@@ -1171,10 +1144,8 @@ impl Workspace {
             #[cfg(test)]
             account_view_fixture: false,
             view: View::Chat,
-            account: None,
+            org_scope: org_scope::OrgScope::default(),
             terminal_identity: None,
-            had_account: false,
-            team_presence: Default::default(),
             inbox: 0,
             agent: agent_configured(),
             theme: settings_view::saved_theme(),
@@ -1192,7 +1163,6 @@ impl Workspace {
             projects: Vec::new(),
             working_times: working_times::WorkingTimes::default(),
             peek: session_peek::Peek::default(),
-            hovered_chat: None,
             code_error: None,
             code_overview_loaded: false,
             new_session_unsettled: false,
@@ -1201,7 +1171,6 @@ impl Workspace {
             run_fixtures: HashMap::new(),
             machine_source: machines.clone(),
             servers: machines.servers(),
-            server_retries: HashMap::new(),
             cloud_machines: machines.cloud(),
             cloud_ui: cloud_view::CloudUi::new(window, cx),
             relay,
@@ -1220,41 +1189,26 @@ impl Workspace {
             dock_height: Default::default(),
             notices,
             prompts: notice_host::Prompts::new(update_toast, revoked_notice, offline_strip),
-            folded_projects: HashSet::new(),
-            project_show_all: HashSet::new(),
             groups: Default::default(),
-            project_hover_motion: HashMap::new(),
-            project_fold_motion: HashMap::new(),
             session_anchor: None,
             custom_snooze: None,
-            row_exits: Default::default(),
-            session_drag: Default::default(),
-            project_drag: Default::default(),
-            sidebar_hold: Default::default(),
             chat_share: None,
             session_share: None,
             followed_shares: HashMap::new(),
             chat_rename: None,
             chat_archived: false,
-            archived_open: false,
-            archived_fold_motion: folder_motion::Transition::settled(0.),
             archived_chats: None,
             archived_code: Vec::new(),
             archived_projects: Vec::new(),
             renaming: None,
             fork_points: None,
             forking: None,
-            open_aside: HashSet::new(),
-            aside_fold_motion: HashMap::new(),
-            history_hover_motion: HashMap::new(),
             clone_form: None,
             project_dialog: None,
             artifact_picker: None,
             menu_side: Default::default(),
             backdrop: backdrop::Choice::load(),
             backdrop_motion: Default::default(),
-            sessions_step: Default::default(),
-            recent_folded: crate::paths::recent_folded(),
             sessions: Vec::new(),
             sessions_loaded: false,
             sessions_error: None,
@@ -1264,9 +1218,7 @@ impl Workspace {
             next_entry: 0,
             chat_open: warm_chat::ChatOpening::default(),
             notice: None,
-            turn: 0,
-            asking: None,
-            detached_chats: HashMap::new(),
+            chat_turns: live_chat::ChatTurns::default(),
             gateway_account_authority: None,
             pending_account_authority: None,
             chat_run: gateway_chat::ChatRun::default(),
@@ -1294,20 +1246,17 @@ impl Workspace {
             suggestion: None,
             placeholder: PLACEHOLDER.into(),
             models: Vec::new(),
-            spend: None,
-            own_budget: None,
             free_start_max: None,
             model: None,
             model_search,
             model_query: String::new(),
-            model_maker: None,
-            model_older: false,
+            model_browse: false,
             model_cursor: 0,
             model_cursor_on_open: false,
             who_pays_open: None,
             model_visible_rows: Vec::new(),
             model_scroll: ScrollHandle::new(),
-            sidebar_filter,
+            sidebar,
             palette: search::PaletteState {
                 input: palette_input,
                 query: String::new(),
@@ -1324,8 +1273,6 @@ impl Workspace {
             file_picker: file_picker::PickerState::default(),
             pull_card: pull_card::PullCard::new(cx),
             panes: Some((sidebar_pane, center_pane)),
-            sidebar_marks,
-            sidebar_edge_cue,
             transcripts,
             library: library_view::LibraryState::new(),
             settings: settings_view::SettingsState::new(window, cx),
@@ -1352,9 +1299,6 @@ impl Workspace {
             navigation_scroll: None,
             #[cfg(test)]
             navigation_place_sink: None,
-            sidebar_open: !panel,
-            sidebar_size: sidebar_resize::SidebarSize::new(cx),
-            sidebar_toggles: 0,
             sign_in_collapse: None,
             sign_in_collapses: 0,
             copied: None,
@@ -1454,7 +1398,7 @@ impl Workspace {
         if self.handle_detached_chat(&event, cx) {
             return;
         }
-        if live_chat::event_turn(&event) == self.asking && self.asking.is_some() {
+        if live_chat::event_turn(&event) == self.chat_turns.asking && self.chat_turns.asking.is_some() {
             live_chat::update_entries(&mut self.entries, &event, cx);
         }
         // A delta changes only the answer's text: the sidebar and the tray menu stay as they are.
@@ -1495,13 +1439,12 @@ impl Workspace {
                             Event::MonthReport(_) => account_gateway.load_month_report(),
                             Event::Tokens(_) => account_gateway.list_tokens(),
                             Event::Notifications { .. } if matches!(self.view, View::Inbox) => self.reload_inbox(),
-                            Event::Library(_) if matches!(self.view, View::Library) => {
-                                account_gateway.load_library(self.account.as_ref().map(|account| account.org.clone()))
-                            }
+                            Event::Library(_) if matches!(self.view, View::Library) => account_gateway
+                                .load_library(self.org_scope.account.as_ref().map(|account| account.org.clone())),
                             // The open page's ⋯ waits on the lists too.
                             Event::Library(_) if self.page.is_some() => self.reload_library(),
                             Event::ChatRead { id, .. }
-                                if self.current.as_deref() == Some(id.as_str()) && self.asking.is_none() =>
+                                if self.current.as_deref() == Some(id.as_str()) && self.chat_turns.asking.is_none() =>
                             {
                                 self.read_chat(id)
                             }
@@ -1520,7 +1463,7 @@ impl Workspace {
                     }
                     return;
                 }
-                if self.current.as_deref() == Some(id.as_str()) && self.asking.is_none() {
+                if self.current.as_deref() == Some(id.as_str()) && self.chat_turns.asking.is_none() {
                     match self.chat_open.read.receive(&id, read, cached) {
                         warm_chat::Apply::Replace => {
                             self.chat_open.loading = true;
@@ -1542,9 +1485,8 @@ impl Workspace {
                 // Another sign-in or organization: the pages kept loaded are the last one's.
                 self.drop_kept_pages();
                 // A new sign-in over an account, as another window's organization switch: nothing of the old one stays.
-                if self.account.is_some() {
-                    self.dismiss_delete_notice(cx);
-                    self.leave_org();
+                if self.org_scope.account.is_some() {
+                    self.leave_org(cx);
                 }
                 if came_from_local {
                     self.leave_local(Auth::SignedIn, window, cx);
@@ -1614,15 +1556,20 @@ impl Workspace {
                 self.accept_navigation_identity(&account, cx);
                 self.gateway_account_authority = authority.filter(|authority| authority.current());
                 // Another organization with no `SignedIn` before it: leave the old one here, and read the new one's.
-                if self.account.as_ref().is_some_and(|before| before.org != account.org) {
-                    self.dismiss_delete_notice(cx);
-                    self.leave_org();
+                if self
+                    .org_scope
+                    .account
+                    .as_ref()
+                    .is_some_and(|before| before.org != account.org)
+                {
+                    self.leave_org(cx);
                     self.org_pays_changed();
                     if let Some(account) = self.account_gateway() {
                         account.list_sessions();
                         account.load_inbox();
                     }
                 } else if self
+                    .org_scope
                     .account
                     .as_ref()
                     .is_some_and(|before| before.user_id != account.user_id || before.person_id != account.person_id)
@@ -1633,23 +1580,25 @@ impl Workspace {
                 // It does not start local Code resources or background account datasets.
                 #[cfg(test)]
                 if self.account_view_fixture {
-                    self.account = Some(account);
-                    self.had_account = true;
+                    self.org_scope.account = Some(account);
+                    self.org_scope.had_account = true;
                     return;
                 }
                 // Another organization, or the first account after a sign-out or a Gateway switch (`clear_session`).
-                let new_owner =
-                    cloud_view::new_owner(self.account.as_ref().map(|before| before.org.as_str()), &account.org);
+                let new_owner = cloud_view::new_owner(
+                    self.org_scope.account.as_ref().map(|before| before.org.as_str()),
+                    &account.org,
+                );
                 // An organization switch is another sign-in for the cloud machines.
                 if let Some(account) = self.account_gateway() {
                     account.update_workspace_services(false);
                 }
                 self.open_code_store(&account.org.clone(), window, cx);
-                let before = self.account.as_ref().map(|account| account.org.clone());
+                let before = self.org_scope.account.as_ref().map(|account| account.org.clone());
                 self.account_read(before.as_deref(), &account.org);
                 // A chat of the organization left behind is not this one's: sent in, it would go to the old session.
                 // The window lands as an idle one does (`last_place::landing`).
-                if self.had_account
+                if self.org_scope.had_account
                     && before.as_deref() != Some(account.org.as_str())
                     && matches!(self.view, View::Chat)
                     && self.current.is_some()
@@ -1664,13 +1613,13 @@ impl Workspace {
                     before.as_deref(),
                     &account.org,
                     idle,
-                    !self.panel && (launch || self.had_account),
+                    !self.panel && (launch || self.org_scope.had_account),
                 );
                 self.load_groups(&account.org);
                 if before.as_deref() != Some(account.org.as_str()) {
                     self.enter_org_accounts(&account.org, cx);
                 }
-                self.account = Some(account);
+                self.org_scope.account = Some(account);
                 // Who may fix what, for the setup lines (`setup_fix.rs`).
                 self.read_setup_access(cx);
                 self.open_onboarding_plan(window, cx);
@@ -1685,10 +1634,12 @@ impl Workspace {
                     self.reset_cloud_repos(window, cx);
                 }
                 // Not at a window's first account: its view reads what it needs as it opens.
-                if self.had_account && before.as_deref() != self.account.as_ref().map(|account| account.org.as_str()) {
+                if self.org_scope.had_account
+                    && before.as_deref() != self.org_scope.account.as_ref().map(|account| account.org.as_str())
+                {
                     self.org_entered(cx);
                 }
-                self.had_account = true;
+                self.org_scope.had_account = true;
                 match self.view {
                     View::Settings(section) => self.rebind_navigation_settings(section, window, cx),
                     View::Page(id) if self.native_page.is_none() => self.open_native(id, window, cx),
@@ -1893,7 +1844,7 @@ impl Workspace {
                 self.model = self
                     .model
                     .as_ref()
-                    .and_then(|picked| chat_picker::pickable(&models, &picked.id))
+                    .and_then(|picked| session_picker::pickable(&models, &picked.id))
                     .cloned();
                 self.models = models;
                 self.capture_gateway_choices(cx);
@@ -1904,7 +1855,7 @@ impl Workspace {
                     && !self.chat_open.loading
                     && !self.entries.is_empty() =>
             {
-                if self.asking.is_none() && transcript::fill_meta(&mut self.entries, &chat.messages) {
+                if self.chat_turns.asking.is_none() && transcript::fill_meta(&mut self.entries, &chat.messages) {
                     cx.notify();
                 }
             }
@@ -1929,7 +1880,7 @@ impl Workspace {
                 self.chat_open.loading = false;
                 self.notice = Some(error.into());
             }
-            Event::Created { turn, id, title } if self.asking == Some(turn) => {
+            Event::Created { turn, id, title } if self.chat_turns.asking == Some(turn) => {
                 let draft_owner = self.draft_owner(cx);
                 self.chat_queue_named(&id);
                 self.current = Some(id.clone());
@@ -1946,12 +1897,12 @@ impl Workspace {
                     },
                 );
             }
-            Event::Asked { turn, .. } if self.asking == Some(turn) => {
+            Event::Asked { turn, .. } if self.chat_turns.asking == Some(turn) => {
                 self.chat_edits.edit_sent.take_if(|sent| sent.turn == turn);
                 self.chat_question_stored(turn);
             }
             Event::Rewound { ask, outcome } => self.chat_rewound(ask, outcome, window, cx),
-            Event::Delta { turn, .. } if self.asking == Some(turn) => {
+            Event::Delta { turn, .. } if self.chat_turns.asking == Some(turn) => {
                 self.measure_delta(turn);
                 // Follow the answer only while the reader is at the bottom; scrolling up to read stays put.
                 let follow = transcript::near_bottom(&self.scroll);
@@ -1959,24 +1910,24 @@ impl Workspace {
                     self.scroll.scroll_to_bottom();
                 }
             }
-            Event::WritingPage { turn } if self.asking == Some(turn) => {
+            Event::WritingPage { turn } if self.chat_turns.asking == Some(turn) => {
                 // The page opens on its own when the answer ends: start the web engine meanwhile.
                 crate::web::warm();
             }
-            Event::SearchingWeb { turn } if self.asking == Some(turn) => {}
+            Event::SearchingWeb { turn } if self.chat_turns.asking == Some(turn) => {}
             Event::OrgSettings(settings) => {
                 if settings.is_some() {
                     self.choices.org_settings = settings;
                     self.capture_gateway_choices(cx);
                 }
             }
-            Event::Answered { turn, page, .. } if self.asking == Some(turn) => {
+            Event::Answered { turn, page, .. } if self.chat_turns.asking == Some(turn) => {
                 // As Nexus UI: a page the answer wrote opens in the Workbench's Artifacts tab, or moves it to its new
                 // version.
                 if let Some(page) = &page {
                     self.open_page_block(page, true, cx);
                 }
-                self.asking = None;
+                self.chat_turns.asking = None;
                 // Once, read-only: the stored message has the model, cost and tokens the stream did not carry.
                 if let Some(id) = self.current.clone() {
                     self.read_chat(id);
@@ -1993,8 +1944,8 @@ impl Workspace {
                 self.measure_answered(turn, true, window, cx);
                 self.chat_answer_ended(turn, nexus_workbench::chat_queue::Outcome::Complete, cx);
             }
-            Event::AnswerFailed { turn, error } if self.asking == Some(turn) => {
-                self.asking = None;
+            Event::AnswerFailed { turn, error } if self.chat_turns.asking == Some(turn) => {
+                self.chat_turns.asking = None;
                 // A missing key: the answer is asked again once the key lands (`no_key.rs`).
                 self.hold_chat_for_key(&error, cx);
                 // A refusal can change what Nexus pays: the notice over the composer reads it again.
@@ -2007,7 +1958,7 @@ impl Workspace {
             }
             Event::Suggested { session, suggestion } => {
                 // Only for the chat still open, and only while nothing is asked or typed.
-                if self.current.as_deref() == Some(session.as_str()) && self.asking.is_none() {
+                if self.current.as_deref() == Some(session.as_str()) && self.chat_turns.asking.is_none() {
                     self.suggestion = Some(suggestion.into());
                 }
             }
@@ -2057,12 +2008,12 @@ impl Workspace {
             Event::Catalog(models) => self.models_page.models = Some(models),
             Event::Spend(spend) => {
                 if spend.is_some() {
-                    self.spend = spend;
+                    self.org_scope.spend = spend;
                 }
             }
             Event::OwnBudget(own) => {
                 if own.is_some() {
-                    self.own_budget = own;
+                    self.org_scope.own_budget = own;
                 }
             }
             Event::FreeStartMax(cap) => self.free_start_max = cap,
@@ -2169,10 +2120,9 @@ impl Workspace {
         self.files_return = None;
         self.commands_return = None;
         self.discard_private_terminals(cx);
-        self.dismiss_delete_notice(cx);
         self.clear_navigation();
         self.settings.shell.positions.clear();
-        self.leave_org();
+        self.leave_org(cx);
         self.diff_comments.clear();
         self.replies.clear();
         self.forget_assistant();
@@ -2194,8 +2144,8 @@ impl Workspace {
 
     /// Who pays and what was spent belong to one organization: another one reads its own.
     pub(super) fn forget_org_pays(&mut self) {
-        self.spend = None;
-        self.own_budget = None;
+        self.org_scope.spend = None;
+        self.org_scope.own_budget = None;
         self.code_form.access = None;
     }
 
@@ -2514,7 +2464,7 @@ impl Workspace {
     fn machines_changed(&mut self, cx: &mut Context<Self>) {
         let machines = self.machine_source.clone();
         self.servers = machines.servers();
-        sidebar_machines::settle_retries(&mut self.server_retries, &self.servers);
+        sidebar_machines::settle_retries(&mut self.sidebar.server_retries, &self.servers);
         self.cloud_machines = machines.cloud();
         self.settle_wakes();
         self.cloud_panel_follow(cx);
@@ -2650,7 +2600,8 @@ impl Workspace {
                     .chain(&this.archived_code)
                     .map(|session| session.id.clone())
                     .collect();
-                this.row_exits
+                this.sidebar
+                    .row_exits
                     .forget(|id| listed.contains(id), std::time::Instant::now(), cx.reduce_motion());
                 this.note_seen(cx);
                 this.note_inbox_completion_seen(cx);
@@ -2776,6 +2727,8 @@ impl Workspace {
                         self.code_form.starting = None;
                         self.cloud_ui.starting = None;
                         self.clear_first_provider(cx);
+                        // Started from a sidebar project with no repository: the session is filed there.
+                        self.file_new_chat(&id);
                     }
                     if self.pending_created(&draft, &id) {
                         self.rename_draft(&draft, &id, cx);
@@ -2938,7 +2891,7 @@ impl Workspace {
     /// Account pages can only be constructed for the signed-in organization.
     pub(super) fn page_ctx(&self, cx: &mut Context<Self>) -> Option<crate::pages::Ctx> {
         let gateway = self.account_gateway()?;
-        let account = self.account.as_ref()?;
+        let account = self.org_scope.account.as_ref()?;
         let this = cx.entity().downgrade();
         Some(crate::pages::Ctx {
             device: self.device_page_ctx(cx),
@@ -3188,6 +3141,7 @@ impl Workspace {
         let Some(gateway) = self.account_gateway() else { return };
         self.overlay.close_person_menu();
         let org = self
+            .org_scope
             .account
             .as_ref()
             .map(|account| account.org.clone())
@@ -3228,7 +3182,6 @@ impl Workspace {
         self.notice = None;
         self.suggestion = None;
         self.copied = None;
-        self.overlay.close_model_menu();
         self.overlay.close_person_menu();
         self.overlay.close_project_menu();
         self.overlay.close_session_menu();
@@ -3320,11 +3273,10 @@ impl Workspace {
         self.chat_open.read.mutated(self.current.as_deref());
         self.chat_open.kept.mutated();
         self.begin_launch_motion(cx);
-        self.turn = turn;
-        self.asking = Some(turn);
+        self.chat_turns.turn = turn;
+        self.chat_turns.asking = Some(turn);
         self.notice = None;
         self.suggestion = None;
-        self.overlay.close_model_menu();
         self.next_entry += 1;
         self.entries.push(
             Entry::user(self.next_entry, prompt.clone())
@@ -3363,7 +3315,7 @@ impl Workspace {
         if self.stop_gateway_chat(window, cx) {
             return;
         }
-        let Some(turn) = self.asking.take() else {
+        let Some(turn) = self.chat_turns.asking.take() else {
             return;
         };
         if let Some(account) = self.account_gateway() {
@@ -3397,7 +3349,7 @@ impl Workspace {
 
     /// Ask the question of a failed answer again, in place of both.
     fn retry(&mut self, cx: &mut Context<Self>) {
-        if self.asking.is_some() || self.entries.len() < 2 {
+        if self.chat_turns.asking.is_some() || self.entries.len() < 2 {
             return;
         }
         if !self.ensure_gateway_execution(cx) {
@@ -3582,37 +3534,10 @@ impl Workspace {
         }
     }
 
-    fn toggle_model_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_overlay(Overlay::ModelMenu);
-        self.overlay.close_person_menu();
-        self.overlay.close_team_menu();
-        if self.overlay.model_menu() {
-            self.model_maker = None;
-            self.model_older = false;
-            self.reset_model_search(window, cx);
-            // The cursor starts on the model in use.
-            let picked = self.model.as_ref().map(|model| model.id.clone());
-            self.model_cursor = self
-                .menu_rows()
-                .iter()
-                .position(|row| match row {
-                    MenuRow::Auto => picked.is_none(),
-                    MenuRow::Model(ix) => picked.as_deref() == Some(self.models[*ix].id.as_str()),
-                    MenuRow::Older(_) => false,
-                })
-                .unwrap_or(0);
-            self.model_cursor_on_open = true;
-            self.reveal_model_cursor();
-        } else {
-            self.focus_composer(window, cx);
-        }
-        cx.notify();
-    }
-
     fn pick_model(&mut self, model: Option<ModelChoice>, window: &mut Window, cx: &mut Context<Self>) {
         self.model = model;
         self.capture_gateway_choices(cx);
-        self.overlay.close_model_menu();
+        self.overlay.close_launch_menu();
         self.focus_composer(window, cx);
         cx.notify();
     }
@@ -3622,8 +3547,8 @@ impl Workspace {
         if self.onboarding.active() {
             return;
         }
-        self.sidebar_open = !self.sidebar_open;
-        self.sidebar_toggles += 1;
+        self.sidebar.open = !self.sidebar.open;
+        self.sidebar.toggles += 1;
         cx.notify();
     }
 
@@ -3872,7 +3797,7 @@ impl Workspace {
         } && !keystroke.modifiers.alt
             && !keystroke.modifiers.shift;
         if only_shortcut
-            && matches!(self.view, View::NewCode)
+            && matches!(self.view, View::NewCode | View::Chat)
             && self.overlay.launch_menu() == Some(new_code::LaunchMenu::Model)
             && let Some(place) = key.parse::<usize>().ok().filter(|digit| (1..=9).contains(digit))
             && self.pick_favorite(place - 1, window, cx)
@@ -3912,15 +3837,19 @@ impl Workspace {
                 return; // Enter activates the focused local provider or model.
             }
             self.sync_model_rows();
-            let rows = self.launch_rows();
-            // The agents that can't run here follow the models: the fold, then each agent while it is open.
+            let panel = self.launch_panel();
+            let rows = panel.rows;
+            // The agents that can't run here follow the models: the fold, then each agent while it is open. A calm
+            // panel ends with "All models" instead.
             let missing = self.missing_panel_rows();
-            let count = rows.len() + missing.len();
+            let count = rows.len() + missing.len() + usize::from(panel.calm);
             match key {
                 "up" | "down" => {
                     self.model_cursor = picker_navigation::step(self.model_cursor, count, key == "down");
                     self.reveal_model_cursor();
                 }
+                "right" if panel.calm && self.cursor_on_all_models() => self.browse_all_models(cx),
+                "enter" if panel.calm && self.cursor_on_all_models() => self.browse_all_models(cx),
                 "enter" => {
                     if let Some(row) = rows.get(self.model_cursor).cloned() {
                         self.pick_model_row(row, window, cx);
@@ -3930,30 +3859,6 @@ impl Workspace {
                 }
                 "escape" => {
                     self.dismiss_code_model_menu(window, cx);
-                }
-                _ => return,
-            }
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
-        if self.overlay.model_menu() && plain {
-            self.sync_model_rows();
-            let rows = self.menu_rows();
-            let count = rows.len();
-            match key {
-                "up" | "down" => {
-                    self.model_cursor = picker_navigation::step(self.model_cursor, count, key == "down");
-                    self.reveal_model_cursor();
-                }
-                "enter" => {
-                    if let Some(row) = rows.get(self.model_cursor).copied() {
-                        self.pick_menu_row(row, window, cx);
-                    }
-                }
-                "escape" => {
-                    self.overlay.close_model_menu();
-                    self.focus_composer(window, cx);
                 }
                 _ => return,
             }
@@ -4042,8 +3947,7 @@ impl Workspace {
             }
         }
         match key {
-            "escape" if self.overlay.model_menu() || self.overlay.person_menu() || self.overlay.mic_menu() => {
-                self.overlay.close_model_menu();
+            "escape" if self.overlay.person_menu() || self.overlay.mic_menu() => {
                 self.overlay.close_person_menu();
                 self.close_mic_menu();
                 cx.stop_propagation();
@@ -4137,7 +4041,7 @@ impl Workspace {
         // GPUI Kit's bar pads its content for the window controls (80 on macOS, 12 elsewhere); the head reaches back
         // over that padding and sets its own: the traffic-light slot on macOS, the sidebar's icon column elsewhere.
         let kit_inset = if cfg!(target_os = "macos") { 80. } else { 12. };
-        let open = self.sidebar_open;
+        let open = self.sidebar.open;
         // Inside the sidebar card, the head starts and ends `frost::INSET` further in.
         let card = if open && show_navigation {
             crate::frost::INSET
@@ -4480,10 +4384,7 @@ impl Render for Workspace {
             .children(self.render_offline_strip(palette))
             .child(div().flex_1().min_h(px(0.)).child(body))
             .when(
-                self.overlay.model_menu()
-                    || self.overlay.person_menu()
-                    || self.overlay.attach_menu()
-                    || self.overlay.mic_menu(),
+                self.overlay.person_menu() || self.overlay.attach_menu() || self.overlay.mic_menu(),
                 |root| {
                     // Under the open menu, over everything else: a click anywhere outside the menu closes it, the
                     // menu's own button included, which would otherwise close and reopen it.
@@ -4498,15 +4399,10 @@ impl Render for Workspace {
                                 .occlude()
                                 .on_mouse_down(
                                     MouseButton::Left,
-                                    cx.listener(|this, _, window, cx| {
-                                        let was_model_menu = this.overlay.model_menu();
-                                        this.overlay.close_model_menu();
+                                    cx.listener(|this, _, _window, cx| {
                                         this.overlay.close_person_menu();
                                         this.overlay.close_attach_menu();
                                         this.close_mic_menu();
-                                        if was_model_menu {
-                                            this.focus_composer(window, cx);
-                                        }
                                         cx.notify();
                                     }),
                                 ),
@@ -4578,7 +4474,7 @@ impl Workspace {
             View::Issues => self.render_issues(palette, cx).into_any_element(),
             View::TeamSessions => self.render_team_sessions(palette, cx),
             View::Library => {
-                let sidebar = if self.sidebar_open { self.sidebar_room() } else { 0. };
+                let sidebar = if self.sidebar.open { self.sidebar_room() } else { 0. };
                 // The Workbench beside it takes its own width; as a drawer it floats over the library instead.
                 let side = self.side_room(window);
                 let width = f32::from(window.viewport_size().width) - sidebar - side;

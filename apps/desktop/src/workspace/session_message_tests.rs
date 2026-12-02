@@ -80,6 +80,7 @@ fn fixture_with_text<'a>(cx: &'a mut TestAppContext, text: &str) -> (Entity<Work
             sessions: vec![session],
             machine: None,
             added_at: 0,
+            empty_workspace: false,
         }];
         if let View::Code(view) = &mut workspace.view {
             view.set(transcript, cx);

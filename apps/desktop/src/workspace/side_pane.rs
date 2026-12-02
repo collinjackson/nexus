@@ -747,6 +747,7 @@ impl Workspace {
         // Home belongs to this primary resource slot, not its retired native window. Keep
         // the CEF/session identity inside Browser intact, remapping only the new UI lookup.
         let org = self
+            .org_scope
             .account
             .as_ref()
             .map(|account| account.org.as_str())
@@ -1149,6 +1150,7 @@ impl Workspace {
                 !identity.matches_credential(self.gateway.url(), self.gateway.marker().as_deref())
             })
             || self
+                .org_scope
                 .account
                 .as_ref()
                 .and_then(|account| self.current_identity(account))
@@ -1274,6 +1276,7 @@ impl Workspace {
     /// Gateway, organization and credential, saved unless the organization keeps nothing on this computer.
     fn browser_profile(&self) -> Profile {
         let org = self
+            .org_scope
             .account
             .as_ref()
             .map(|account| account.org.clone())
@@ -1366,6 +1369,7 @@ impl Workspace {
         self.side.home.home = home;
         if home {
             let org = self
+                .org_scope
                 .account
                 .as_ref()
                 .map(|account| account.org.as_str())
@@ -2218,7 +2222,7 @@ impl Workspace {
     /// The pane's width in this window: as the person left it, between its least and the most the session spares.
     fn side_maximum(&self, window: &Window) -> f32 {
         let width = f32::from(window.viewport_size().width);
-        let room = width - if self.sidebar_open { self.sidebar_room() } else { 0. };
+        let room = width - if self.sidebar.open { self.sidebar_room() } else { 0. };
         nexus_desktop_core::pane_resize::maximum(room, width)
     }
 
@@ -2316,10 +2320,10 @@ impl Workspace {
         };
         let drawer = rest_kind == Kind::Drawer;
         let drawer_layout = frame.kind == Kind::Drawer && !growing;
-        let full = f32::from(window.viewport_size().width) - if self.sidebar_open { self.sidebar_room() } else { 0. };
+        let full = f32::from(window.viewport_size().width) - if self.sidebar.open { self.sidebar_room() } else { 0. };
         let width = if drawer {
             let room =
-                f32::from(window.viewport_size().width) - if self.sidebar_open { self.sidebar_room() } else { 0. };
+                f32::from(window.viewport_size().width) - if self.sidebar.open { self.sidebar_room() } else { 0. };
             let content = match self.side.tool {
                 Tool::Terminal => nexus_desktop_core::pane_layout::Content::Terminal,
                 Tool::Artifacts => nexus_desktop_core::pane_layout::Content::Artifact,
