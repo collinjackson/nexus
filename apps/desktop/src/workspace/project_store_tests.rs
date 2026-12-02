@@ -78,6 +78,13 @@ fn fixture(cx: &mut TestAppContext) -> (Entity<Workspace>, Arc<BackendFixture>, 
         workspace
             ._subscriptions
             .extend(Workspace::follow_projects(&projects_mode, cx));
+        // And what its sidebar asks of it (`SidebarEvent`).
+        let sidebar = workspace.sidebar.view.clone();
+        workspace._subscriptions.push(cx.subscribe_in(
+            &sidebar,
+            window,
+            |this, _, event: &super::super::sidebar::SidebarEvent, window, cx| this.on_sidebar_event(event, window, cx),
+        ));
         workspace.auth = Auth::SignedIn;
         workspace
     });

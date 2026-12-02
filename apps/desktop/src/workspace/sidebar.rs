@@ -330,6 +330,7 @@ impl Workspace {
             }
             SidebarEvent::ClearProjectErrors => {
                 self.org_scope.projects_mode.update(cx, |mode, _| mode.clear_errors());
+                cx.notify();
             }
         }
     }
