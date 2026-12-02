@@ -335,7 +335,7 @@ where
     })
 }
 
-/// A sidebar row's state: its title, what ends it, and whether the last run failed.
+/// A routine's row in the Assistant's conversation list: its title, what ends it, and whether the last run failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowState {
     pub title: String,
@@ -377,6 +377,20 @@ where
 pub fn rows(routines: &[Routine]) -> Vec<RowState> {
     let now = Local::now();
     routines.iter().map(|routine| row_state(routine, &now)).collect()
+}
+
+/// The routine rows the conversation list shows at `now`, each with its routine's id: those whose title holds
+/// `query`, ignoring case. An empty query keeps them all.
+pub fn list_rows<Tz: TimeZone>(routines: &[Routine], query: &str, now: &DateTime<Tz>) -> Vec<(String, RowState)>
+where
+    Tz::Offset: std::fmt::Display,
+{
+    let query = query.trim().to_lowercase();
+    routines
+        .iter()
+        .filter(|routine| query.is_empty() || routine.title.to_lowercase().contains(&query))
+        .map(|routine| (routine.id.clone(), row_state(routine, now)))
+        .collect()
 }
 
 /// What a run says: its answer, "Nothing new", or why it failed.
@@ -526,6 +540,25 @@ mod tests {
         let paused = routine_of(&paused).expect("a routine");
         assert_eq!((paused.next_run_at, paused.last_run), (None, None));
         assert!(matches!(paused.schedule, Schedule::At { days: Some(days), .. } if days == [Day::Mon, Day::Fri]));
+    }
+
+    #[test]
+    fn list_rows_keep_the_ids_and_narrow_by_title() {
+        let mut second = routine();
+        second["id"] = json!("r2");
+        second["title"] = json!("Inbox digest");
+        let routines = [routine(), second].map(|value| routine_of(&value).expect("a routine"));
+        let ids = |query: &str| -> Vec<String> {
+            list_rows(&routines, query, &now())
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect()
+        };
+        assert_eq!(ids(""), ["r1", "r2"]);
+        assert_eq!(ids("  INBOX "), ["r2"]);
+        assert!(ids("lisbon").is_empty());
+        let (_, row) = &list_rows(&routines, "", &now())[0];
+        assert_eq!(row, &row_state(&routines[0], &now()));
     }
 
     #[test]

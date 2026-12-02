@@ -1,25 +1,24 @@
-//! The Assistant's routines in the sidebar. Under the Assistant row, after its errands, one row per routine, indented
-//! 16 px: "↻", its title, and its next run ("9:00 tomorrow"), "Paused", or "Last run failed" in the failed colour. A
-//! row opens the Routines view on that routine, with its runs.
+//! The Assistant's routines, for its conversation list. Each routine posts to its own conversation, titled with the
+//! routine's name, so the list (`assistant_conversations.rs`) shows one row per routine before the conversations: "↻",
+//! its title, and its next run ("9:00 tomorrow"), "Paused", or "Last run failed" in the failed colour. A row opens the
+//! Routines view on that routine, with its runs.
 //!
-//! The list is read when the account is known, when an answer in the chat ends, when the Routines view reads it, and a
-//! minute after the soonest next run, so a row shows each run's result. With routines off at the agent API (404, or
-//! 503 `routines_off`), or with none kept, the rows are not drawn. A failed read keeps the rows it had.
+//! The list is read when the account is known, when the conversation list opens, when an answer in the chat ends,
+//! when the Routines view reads it, and a minute after the soonest next run, so a row shows each run's result. With
+//! routines off at the agent API (404, or 503 `routines_off`), or with none kept, the list shows no routine rows. A
+//! failed read keeps the rows it had.
 
 use futures::StreamExt as _;
-use gpui_kit::component::{h_flex, v_flex};
-use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::{View, Workspace};
+use super::Workspace;
+use super::overlay::OverlaySlot as _;
 use crate::agent::Call;
-use crate::pages::PageId;
 use crate::pages::assistant_views::{Gather, RoutinesNoted};
-use crate::palette::Palette;
 use nexus_desktop_core::agent_routines::{self as words, Read, Routine};
 
 impl Workspace {
-    /// Read the routines again, for the sidebar's rows.
+    /// Read the routines again, for the conversation list's rows.
     pub(super) fn refresh_routines(&mut self, cx: &mut Context<Self>) {
         let Some(account_gateway) = self.account_gateway() else {
             return;
@@ -61,7 +60,7 @@ impl Workspace {
         }));
     }
 
-    /// The list is known: the sidebar's rows follow it, and the next read waits for the soonest run.
+    /// The list is known: the conversation list's rows follow it, and the next read waits for the soonest run.
     pub(super) fn set_routines(&mut self, routines: Vec<Routine>, cx: &mut Context<Self>) {
         self.assistant._routines_next = words::refresh_after(&routines, chrono::Utc::now()).map(|after| {
             cx.spawn(async move |this, cx| {
@@ -88,66 +87,10 @@ impl Workspace {
         }
     }
 
-    /// The routines under the sidebar's Assistant row: indented 16 px, 28 px high, "↻", the title, and what ends the
-    /// row. None while there is none.
-    pub(super) fn render_routine_rows(&self, palette: Palette, cx: &mut Context<Self>) -> Option<Div> {
-        if self.assistant.routines.is_empty() {
-            return None;
-        }
-        let here = matches!(self.view, View::Page(PageId::AgentRoutines));
-        let current = here.then_some(self.assistant.open_routine.as_deref()).flatten();
-        let rows = words::rows(&self.assistant.routines);
-        Some(
-            v_flex()
-                .gap(px(1.))
-                .children(
-                    self.assistant
-                        .routines
-                        .iter()
-                        .zip(rows)
-                        .enumerate()
-                        .map(|(at, (routine, row))| {
-                            let selected = current == Some(routine.id.as_str());
-                            let id = routine.id.clone();
-                            h_flex()
-                                .id(("assistant-routine", at))
-                                .debug_selector(move || format!("assistant-routine-{at}"))
-                                .h(px(28.))
-                                .pl(px(26.))
-                                .pr(px(10.))
-                                .gap(px(8.))
-                                .rounded(px(8.))
-                                .text_size(px(13.))
-                                .cursor_pointer()
-                                .when(selected, |row| row.bg(palette.selected).text_color(palette.foreground))
-                                .when(!selected, |row| {
-                                    row.text_color(palette.muted).hover(|style| style.bg(palette.hover))
-                                })
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .w(px(14.))
-                                        .text_size(px(13.))
-                                        .text_color(if row.failed {
-                                            palette.status_failed
-                                        } else {
-                                            palette.icon
-                                        })
-                                        .child("↻"),
-                                )
-                                .child(div().flex_1().min_w(px(0.)).truncate().child(row.title))
-                                .children(row.trail.map(|trail| {
-                                    div()
-                                        .flex_none()
-                                        .text_size(px(11.5))
-                                        .text_color(if row.failed { palette.destructive } else { palette.faint })
-                                        .child(trail)
-                                }))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.open_assistant(PageId::AgentRoutines, Some(id.clone()), window, cx)
-                                }))
-                        }),
-                ),
-        )
+    /// A routine's row in the conversation list: the list closes and the Routines view opens on that routine.
+    pub(super) fn open_listed_routine(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay.close_conversation_list();
+        self.open_assistant(crate::pages::PageId::AgentRoutines, Some(id), window, cx);
+        cx.notify();
     }
 }

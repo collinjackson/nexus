@@ -1,6 +1,7 @@
-//! The Assistant's routines in the sidebar, on the production Workspace with a fixture backend that answers the agent
-//! API from the test: one row per routine, a failed mark on a routine whose last run failed, a row that opens its
-//! runs, and no rows with routines off. The window draws after each answer, so a panic in a render fails the test.
+//! The Assistant's routines, on the production Workspace with a fixture backend that answers the agent API from the
+//! test: one row state per routine, a failed mark on a routine whose last run failed, a row that opens its runs, and
+//! no rows with routines off. The sidebar draws no routine rows. The window draws after each answer, so a panic in a
+//! render fails the test. The rows' place in the conversation list is tested in `assistant_conversations_tests.rs`.
 use super::super::navigation::test_backend::BackendProbe;
 use super::super::{Auth, View, Workspace, machine_source::MachineSource};
 use crate::agent::{Call, Chunk};
@@ -96,10 +97,10 @@ fn is_list(call: &Call) -> bool {
     *call == Call::routines()
 }
 
-/// The sidebar lists each routine under the Assistant, marks the one whose last run failed, and a row opens the
-/// Routines view on that routine with its runs, newest first. With routines off, the rows go.
+/// Each routine has a row state, the one whose last run failed is marked, and its row opens the Routines view on
+/// that routine with its runs, newest first. The sidebar draws none of them. With routines off, the rows go.
 #[gpui_kit::test]
-fn the_sidebar_lists_the_routines_and_a_row_opens_its_runs(cx: &mut TestAppContext) {
+fn the_routines_are_read_and_a_row_opens_its_runs(cx: &mut TestAppContext) {
     let _agents = crate::code_run::fixture_agents(vec![]);
     let backend = BackendProbe::new();
     let (workspace, cx) = fixture(cx, &backend);
@@ -120,12 +121,12 @@ fn the_sidebar_lists_the_routines_and_a_row_opens_its_runs(cx: &mut TestAppConte
             ]
         );
     });
-    assert!(cx.debug_bounds("assistant-routine-0").is_some(), "the row is drawn");
-    assert!(cx.debug_bounds("assistant-routine-1").is_some(), "the row is drawn");
+    // The sidebar has no routine rows: they sit in the conversation list, which is closed.
+    assert!(cx.debug_bounds("assistant-routine-0").is_none(), "not in the sidebar");
 
     // The row opens Routines on that routine: its runs, newest first, and its row is the current one.
     workspace.update_in(cx, |workspace, window, cx| {
-        workspace.open_assistant(PageId::AgentRoutines, Some("r1".into()), window, cx)
+        workspace.open_listed_routine("r1".into(), window, cx)
     });
     cx.run_until_parked();
     let page = workspace.update(cx, |workspace, _| {
@@ -172,10 +173,6 @@ fn the_sidebar_lists_the_routines_and_a_row_opens_its_runs(cx: &mut TestAppConte
     workspace.update(cx, |workspace, cx| workspace.refresh_routines(cx));
     answer(&backend, is_list, 503, json!({ "error": "routines_off" }), cx);
     workspace.read_with(cx, |workspace, _| assert!(workspace.assistant.routines.is_empty()));
-    assert!(
-        cx.debug_bounds("assistant-routine-0").is_none(),
-        "no row with routines off"
-    );
 }
 
 /// An empty list draws no rows, and the view says how a routine starts.
@@ -187,7 +184,6 @@ fn no_routines_no_rows(cx: &mut TestAppContext) {
     workspace.update(cx, |workspace, cx| workspace.assistant_account(cx));
     answer(&backend, is_list, 200, json!({ "routines": [], "max": 10 }), cx);
     workspace.read_with(cx, |workspace, _| assert!(workspace.assistant.routines.is_empty()));
-    assert!(cx.debug_bounds("assistant-routine-0").is_none());
     workspace.update_in(cx, |workspace, window, cx| {
         workspace.open_assistant(PageId::AgentRoutines, None, window, cx)
     });

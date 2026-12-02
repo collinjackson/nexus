@@ -204,8 +204,6 @@ impl Workspace {
                             )
                             // Its open errands, one row each (A21·a, A12).
                             .children(self.render_errand_rows(palette, cx))
-                            // Its routines, one row each, marked ↻ (`assistant_routines.rs`).
-                            .children(self.render_routine_rows(palette, cx))
                     })
                     .child(
                         place_row(

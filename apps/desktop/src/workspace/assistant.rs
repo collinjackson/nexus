@@ -60,10 +60,10 @@ pub(super) struct Assistant {
     /// The New errand box's text for the Errands view that opens next (⇧⌘J).
     pub(super) new_errand: Option<String>,
     pub(super) _errands_read: Option<Task<()>>,
-    /// The routines as the agent API listed them last, for the sidebar's rows (`assistant_routines.rs`). Empty with
-    /// routines off.
+    /// The routines as the agent API listed them last, for the conversation list's rows (`assistant_routines.rs`).
+    /// Empty with routines off.
     pub(super) routines: Vec<nexus_desktop_core::agent_routines::Routine>,
-    /// The routine open in Routines now: its row is the current one.
+    /// The routine open in Routines now: its row in the conversation list is the current one.
     pub(super) open_routine: Option<String>,
     pub(super) _routines_read: Option<Task<()>>,
     /// The read a minute after the soonest next run.
