@@ -799,6 +799,8 @@ pub struct Workspace {
     plan_waiting: Vec<nexus_workbench::event::SessionAgent>,
     _plan_probe: Option<Task<()>>,
     plan_usage_host: Option<String>,
+    /// Whether the last probe permitted live checks for visible usage.
+    live_plan_probe_visible: bool,
     /// When the selected Antigravity session last changed, by its host's clock, as the last plan reading started; None
     /// when none was selected or its turn ran then.
     plan_usage_turn: Option<i64>,
@@ -1382,6 +1384,7 @@ impl Workspace {
             plan_waiting: Vec::new(),
             _plan_probe: None,
             plan_usage_host: None,
+            live_plan_probe_visible: false,
             plan_usage_turn: None,
             plan_book_seen: 0,
             auto_route: Default::default(),

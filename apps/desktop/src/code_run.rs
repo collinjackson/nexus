@@ -2351,6 +2351,10 @@ fn with_saved_owner(
 }
 
 impl Host for GpuiHost {
+    fn allows_live_plan_usage(&self) -> bool {
+        true
+    }
+
     fn local_providers_opt_in(&self) -> &LocalProvidersOptIn {
         &self.local_providers_opt_in
     }

@@ -232,6 +232,11 @@ fn tail(text: &str, max: usize) -> &str {
 
 /// What the workbench asks of the app around it.
 pub trait Host: Send + Sync + 'static {
+    /// Whether this host may poll live plan usage in open sessions.
+    fn allows_live_plan_usage(&self) -> bool {
+        false
+    }
+
     fn local_providers_opt_in(&self) -> &provider::LocalProvidersOptIn {
         &provider::LocalProvidersOptIn::Disabled
     }
@@ -5337,6 +5342,7 @@ impl Workbench {
             }
         }
         launch.spawn.env.insert("NEXUS_SESSION_ID".into(), thread_id.clone());
+        let billing = plans::session_poll::SessionPoll::open(agent, self.inner.host.as_ref(), &launch.spawn);
         let started = Instant::now();
         let spawned = if live.saved_provider {
             local_provider::while_allowed(self.inner.host.as_ref(), || process::spawn(&launch.spawn))
@@ -5500,10 +5506,11 @@ impl Workbench {
             let mut drained_by = None;
             let mut reader = lines::Lines::new(BufReader::new(stdout), lines::MAX_LINE, thread_id.clone());
             let mut buffer = Vec::new();
+            let mut last_line = tokio::time::Instant::now();
             loop {
-                // Counted from the last line: a line that comes first starts the wait again.
                 let quiet = live.protocol().quiet_after();
                 tokio::select! {
+                    () = billing.tick(&live) => {}
                     // Raw lines, decoded leniently: one bad byte must not stop the reading, or the agent blocks on a
                     // full pipe. A line cut off by another branch stays in `buffer`, and the next read goes on with it.
                     read = reader.next(&mut buffer) => {
@@ -5511,7 +5518,10 @@ impl Workbench {
                             break;
                         }
                         let line = String::from_utf8_lossy(&buffer);
-                        let outs = live.protocol().read(line.trim_end_matches(['\n', '\r']));
+                        let mut outs = live.protocol().read(line.trim_end_matches(['\n', '\r']));
+                        if billing.consume(&this.inner.host, &mut outs) {
+                            last_line = tokio::time::Instant::now();
+                        }
                         for out in outs {
                             if let Err(error) = this.handle(&thread_id, &live, out) {
                                 eprintln!("nexus-workbench: {thread_id}: {error}");
@@ -5520,7 +5530,7 @@ impl Workbench {
                         this.notice_turn_begun(&thread_id, &live);
                         buffer.clear();
                     }
-                    () = tokio::time::sleep(quiet.unwrap_or_default()), if quiet.is_some() => {
+                    () = tokio::time::sleep_until(last_line + quiet.unwrap_or_default()), if quiet.is_some() => {
                         let outs = live.protocol().quiet();
                         for out in outs {
                             if let Err(error) = this.handle(&thread_id, &live, out) {
@@ -6255,6 +6265,8 @@ impl Workbench {
                     }
                 }
             }
+            #[cfg(feature = "grok")]
+            Out::PlanReply(_) => {}
             Out::RateLimit {
                 session,
                 weekly,
@@ -6288,6 +6300,7 @@ impl Workbench {
                             account: summary.account.clone(),
                             limits,
                             at: now_ms(),
+                            snapshot: None,
                         }));
                     }
                 }
