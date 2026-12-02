@@ -14,7 +14,8 @@ impl Workspace {
         self.item_menu(menu, row, &[], cx)
     }
 
-    /// The item's actions, less `skip`; its other shares keep all of theirs.
+    /// The item's actions, less `skip`; its other shares keep all of theirs. A page card's More is its own menu
+    /// (`page_card_menu.rs`).
     fn item_menu(&self, mut menu: PopupMenu, row: &Row, skip: &[Action], cx: &Context<Self>) -> PopupMenu {
         let admin = self
             .account
@@ -152,7 +153,13 @@ impl Workspace {
         }
     }
 
-    fn library_action(&mut self, action: Action, row: &Row, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn library_action(
+        &mut self,
+        action: Action,
+        row: &Row,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(account_gateway) = self.account_gateway() else {
             return;
         };
