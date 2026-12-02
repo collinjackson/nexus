@@ -118,7 +118,7 @@ impl OutsideAccess {
                     *lock(&self.problem) = None;
                 }
                 Err(error) => {
-                    eprintln!("nexus-desktop-gpui: outside access: {error}");
+                    log::warn!("outside access: {error}");
                     *lock(&self.problem) = Some(error);
                 }
             }
@@ -401,7 +401,7 @@ mod tests {
     #[test]
     fn a_fresh_local_grok_start_uses_ask_and_observes_organization_policy() {
         let asked = Asked {
-            agent: Some(SessionAgent::Grok),
+            agent: Some(crate::agents::grok_for_test()),
             ..Asked::default()
         };
         let choice = choose(&asked, &Value::Null, false, None, true);

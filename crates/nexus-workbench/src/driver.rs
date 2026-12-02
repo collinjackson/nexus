@@ -33,8 +33,9 @@ pub const QUESTION_GUIDANCE: &str = "When you need a decision from the person, u
 /// so its publishing instructions must not enter a desktop session.
 pub const PAGE_INSTRUCTIONS: &str = include_str!("page-instructions.txt").trim_ascii_end();
 
-/// Requested websites should reach a running result beside the conversation.
-pub const WEB_OUTPUT_GUIDANCE: &str = "When asked to build a website or web app, create the working result, start its local server, and print its complete HTTP or HTTPS localhost URL. Keep the server running so Nexus can show the result beside the conversation. Verify the result with the Nexus browser tools when agent control is allowed. Never claim browser verification without using those tools. Ordinary questions need only a conversational answer.";
+/// Requested websites should reach a running result beside the conversation. A server the agent starts only to check
+/// its own output (an HTML file served for a screenshot) must not outlive the check, or it holds the port and runs on.
+pub const WEB_OUTPUT_GUIDANCE: &str = "When asked to build a website or web app, create the working result, start its local server, and print its complete HTTP or HTTPS localhost URL. Keep the server running so Nexus can show the result beside the conversation. Any other server you start is temporary, such as one that serves an HTML file so you can check or screenshot it. Stop a temporary server as soon as the check ends and before you reply, and make sure its process exited. Verify the result with the Nexus browser tools when agent control is allowed. Never claim browser verification without using those tools. Ordinary questions need only a conversational answer.";
 
 /// Proof the person sees in the reply: screenshots and short videos, saved in the project and linked, show
 /// inline in Nexus ([`crate::output_media`] sets the types and caps named here).
@@ -268,6 +269,9 @@ pub enum Out {
     Cancelled { request_id: String },
     /// A line to write to the agent at once.
     Reply(String),
+    /// A billing reply, including an ignored reply that must not extend a turn.
+    #[cfg(feature = "grok")]
+    PlanReply(Option<crate::plans::grok::BillingReply>),
     /// Claude Code's `rate_limit_event` (Codex's `account/rateLimits/updated`): how much of the plan's five-hour
     /// (`session`) and weekly limits the last call left used, 0 to 100, and when each window resets (epoch
     /// milliseconds) when the agent said. `refused`: the call hit a limit, which resets at `resets_at`.
@@ -322,6 +326,18 @@ pub trait Protocol: Send {
     fn say(&mut self, say: Say) -> Vec<Out>;
     /// One line of the agent's stdout.
     fn read(&mut self, line: &str) -> Vec<Out>;
+    /// Absolute deadline for the next billing request or reply timeout.
+    fn plan_poll_at(&self) -> Option<tokio::time::Instant> {
+        None
+    }
+    /// Send a due billing request or clear an expired one.
+    fn poll_plan(&mut self) -> Vec<Out> {
+        Vec::new()
+    }
+    #[cfg(feature = "grok")]
+    fn plan_version(&self) -> Option<&str> {
+        None
+    }
     /// How long the agent may say nothing before [`Protocol::quiet`] runs. None: its silence means nothing now.
     fn quiet_after(&self) -> Option<std::time::Duration> {
         None
@@ -541,6 +557,14 @@ mod tests {
         assert!(watch.contains("only for what Nexus cannot watch"));
         // An agent with no shared terminal is not told about it.
         assert!(!session_tool_instructions().contains("terminal_run"));
+    }
+
+    #[test]
+    fn every_agent_is_told_to_stop_a_server_it_started_only_for_a_check() {
+        for text in [instructions(), session_tool_instructions()] {
+            assert!(text.contains("Keep the server running"));
+            assert!(text.contains("Stop a temporary server as soon as the check ends"));
+        }
     }
 
     #[test]
