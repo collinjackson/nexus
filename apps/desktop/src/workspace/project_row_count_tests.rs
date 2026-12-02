@@ -24,6 +24,7 @@ fn project(id: &str, sessions: Vec<CodeSession>) -> CodeProject {
         remotes: vec![],
         machine: None,
         added_at: 0,
+        empty_workspace: false,
         sessions,
     }
 }
@@ -53,8 +54,8 @@ fn fixture(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContex
             project("busy", vec![session("one", "busy"), session("two", "busy")]),
             project("empty", vec![]),
         ];
-        workspace.folded_projects.insert("busy".into());
-        workspace.folded_projects.insert("empty".into());
+        workspace.sidebar.folded_projects.insert("busy".into());
+        workspace.sidebar.folded_projects.insert("empty".into());
         cx.notify();
     });
     cx.run_until_parked();
