@@ -209,6 +209,7 @@ mod session_start;
 mod session_tree;
 mod sessions_list;
 mod settings_access;
+mod settings_assistant;
 mod settings_registry;
 mod settings_results;
 mod settings_search;
