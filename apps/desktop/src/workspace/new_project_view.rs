@@ -12,6 +12,7 @@ use gpui_kit::*;
 use super::glyph;
 use super::new_project::{Load, NewProjectDialog, Picker};
 use super::project_dialog::view::project_button;
+use crate::models::local_clone::CloneState;
 use crate::models::project_create::{Access, LinkedRepo, Owner, Step, listed_in};
 use crate::models::project_writes::StepState;
 use crate::motion;
@@ -325,7 +326,7 @@ impl NewProjectDialog {
             title_row(
                 "new-project-close",
                 title,
-                !busy,
+                !busy && !self.cloning(),
                 palette,
                 cx.listener(|this, _, window, cx| this.close(window, cx)),
             )
@@ -380,10 +381,11 @@ impl NewProjectDialog {
                 })
                 .bg(palette.background)
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .child(Input::new(&self.name).appearance(false).disabled(busy)),
+                    div().flex_1().min_w(px(0.)).child(
+                        Input::new(&self.name)
+                            .appearance(false)
+                            .disabled(busy || self.clones.is_some()),
+                    ),
                 ),
         );
         if let Some(why) = name_refused {
@@ -476,6 +478,7 @@ impl NewProjectDialog {
 
     /// Local mode's Folder field: the folder the project will be, home shown as `~`, and Choose… inside it.
     fn render_folder(&self, busy: bool, palette: Palette, cx: &Context<Self>) -> AnyElement {
+        let busy = busy || self.clones.is_some();
         let shown: SharedString = self
             .folder(cx)
             .map(|folder| crate::paths::shown(&folder))
@@ -552,45 +555,58 @@ impl NewProjectDialog {
             return self.render_no_linked_repos(palette, cx);
         }
         let open = self.picker == Some(Picker::Repos);
+        let cloning = self.clones.is_some();
         let chips = h_flex()
             .flex_wrap()
             .gap(px(6.))
             .children(self.repos.iter().map(|repo| {
                 let picked = repo.clone();
+                // Once the clones start (Local mode), each chip marks its clone and can't be taken off.
+                let state = self.clone_state(&repo.key);
+                let (icon, color) = state.map_or((Lucide::GitBranch, palette.icon), |state| {
+                    super::new_project_clone_view::clone_look(state, palette)
+                });
+                let selector = format!("new-project-chip-{}", repo.key);
                 chip(
-                    SharedString::from(format!("new-project-chip-{}", repo.key)),
-                    Lucide::GitBranch,
-                    palette.icon,
-                    repo.full_name.clone().into(),
-                    false,
+                    SharedString::from(selector.clone()),
+                    icon,
+                    color,
+                    super::new_project_clone_view::clone_text(&repo.full_name, state),
+                    matches!(state, Some(CloneState::Failed(_))),
                     palette,
                 )
-                .child(
-                    div()
-                        .id(SharedString::from(format!("new-project-chip-x-{}", repo.key)))
-                        .cursor_pointer()
-                        .child(glyph(Lucide::X, palette.icon).size(px(12.)))
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_repo(picked.clone(), cx))),
-                )
+                .debug_selector(move || selector.clone())
+                .when(state.is_none(), |chip| {
+                    chip.child(
+                        div()
+                            .id(SharedString::from(format!("new-project-chip-x-{}", repo.key)))
+                            .cursor_pointer()
+                            .child(glyph(Lucide::X, palette.icon).size(px(12.)))
+                            .on_click(cx.listener(move |this, _, _, cx| this.toggle_repo(picked.clone(), cx))),
+                    )
+                })
             }))
-            .child(
-                chip(
-                    "new-project-add-repo",
-                    Lucide::Plus,
-                    palette.icon,
-                    "Add".into(),
-                    false,
-                    palette,
+            .when(!cloning, |chips| {
+                chips.child(
+                    chip(
+                        "new-project-add-repo",
+                        Lucide::Plus,
+                        palette.icon,
+                        "Add".into(),
+                        false,
+                        palette,
+                    )
+                    .debug_selector(|| "new-project-add-repo".into())
+                    .cursor_pointer()
+                    .when(open, |chip| chip.bg(palette.selected))
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_picker(Picker::Repos, window, cx))),
                 )
-                .debug_selector(|| "new-project-add-repo".into())
-                .cursor_pointer()
-                .when(open, |chip| chip.bg(palette.selected))
-                .on_click(cx.listener(|this, _, window, cx| this.toggle_picker(Picker::Repos, window, cx))),
-            );
+            });
         // The chips and the picker are one field: a press anywhere else closes the picker.
         let mut repos = v_flex()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_picker(Picker::Repos, cx)))
-            .child(chips);
+            .child(chips)
+            .children(self.render_clone_failures(palette));
         if open {
             let query = self.search.read(cx).value().to_lowercase();
             let projects = self
@@ -931,9 +947,13 @@ impl NewProjectDialog {
     /// Local mode's footer (design `pag_efI7bKnKBTc3`, L-DEFAULT): the unavailable line and what a plain project keeps,
     /// then Cancel, "Make it on this computer", and Create greyed as other unavailable parts are.
     fn render_local_footer(&self, reason: SharedString, palette: Palette, cx: &Context<Self>) -> AnyElement {
+        if let Some(clones) = &self.clones {
+            return self.render_clone_footer(clones, palette, cx);
+        }
         let here = self.can_make_here(cx);
         let note: SharedString = format!(
-            "{reason} On this computer a project is its folder: repositories and people wait for cloud projects."
+            "{reason} On this computer a project is its folder, with its repositories cloned into it. People wait for \
+             cloud projects."
         )
         .into();
         v_flex()

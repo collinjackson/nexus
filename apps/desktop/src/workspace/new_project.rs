@@ -8,12 +8,14 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use serde_json::Value;
 
 use crate::models::gateway_projects::ProjectsGateway;
+use crate::models::local_clone::{Cloner, LocalClones, git_cloner};
 use crate::models::project_create::{
     Access, Candidate, Draft, LinkedRepo, MemberPick, MemberRole, Owner, Subject, access, parse_linked, parse_people,
     parse_teams,
@@ -119,6 +121,14 @@ pub(super) struct NewProjectDialog {
     pub chosen_folder: Option<PathBuf>,
     /// Local mode: why the folder could not be made, under the Folder field.
     pub folder_error: Option<SharedString>,
+    /// Local mode: the picked repositories' clones into the folder, once "Make it on this computer" starts them
+    /// (`new_project_clone.rs`).
+    pub clones: Option<LocalClones>,
+    /// What clones a repository: git, or a test's stand-in.
+    pub cloner: Cloner,
+    /// Git's last word on the running clone, for its chip.
+    pub(super) clone_seen: Arc<Mutex<Option<(String, Option<u8>)>>>,
+    pub(super) clone_task: Option<Task<()>>,
     /// The repositories the person's GitHub sign-in reads, by `owner/name` (`Cloud::repos`): None until known.
     seen: Option<Result<Vec<String>, SharedString>>,
     pub mode: Entity<ProjectsMode>,
@@ -197,6 +207,10 @@ impl NewProjectDialog {
             opened: cx.background_executor().now(),
             chosen_folder: None,
             folder_error: None,
+            clones: None,
+            cloner: git_cloner(),
+            clone_seen: Arc::default(),
+            clone_task: None,
             seen,
             mode,
             gateway,
@@ -245,7 +259,7 @@ impl NewProjectDialog {
 
     /// Forget the save and give the focus back, unless it saves. True when the dialog may go.
     fn let_go(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.mode.update(cx, |mode, _| mode.drop_create()) {
+        if self.cloning() || !self.mode.update(cx, |mode, _| mode.drop_create()) {
             return false;
         }
         if let Some(restore) = self.restore.take() {
@@ -350,8 +364,9 @@ impl NewProjectDialog {
     }
 
     /// The fields stay as they are while the save runs and once the project is made.
+    /// No field changes: a save runs, or the clones started (their folder and repositories are set).
     pub fn locked(&self, cx: &App) -> bool {
-        self.mode.read(cx).create_locked()
+        self.mode.read(cx).create_locked() || self.clones.is_some()
     }
 
     /// `full_name`'s access for the person (`project_create::access`).
@@ -408,14 +423,20 @@ impl NewProjectDialog {
         .detach();
     }
 
-    /// "Make it on this computer": the window adds the folder as a Code project (`DialogEvent::MakeHere`). Repositories,
-    /// the owner and people wait for cloud projects; nothing is sent to the Gateway.
+    /// "Make it on this computer": the picked repositories are cloned into the folder first (`new_project_clone.rs`),
+    /// then the window adds the folder as a Code project (`DialogEvent::MakeHere`). The owner and people wait for cloud
+    /// projects; nothing is sent to the Gateway.
     pub fn make_here(&mut self, cx: &mut Context<Self>) {
-        if !self.can_make_here(cx) {
+        if !self.can_make_here(cx) || self.clones.is_some() {
             return;
         }
-        if let Some(folder) = self.folder(cx) {
+        let Some(folder) = self.folder(cx) else {
+            return;
+        };
+        if self.repos.is_empty() {
             cx.emit(DialogEvent::MakeHere(folder));
+        } else {
+            self.start_clones(folder, cx);
         }
     }
 
