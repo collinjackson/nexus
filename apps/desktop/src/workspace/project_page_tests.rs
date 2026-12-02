@@ -121,6 +121,41 @@ fn members_load_when_the_tab_opens_and_name_each_row(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_organization_admin_with_a_row_gets_a_tag_and_no_control(cx: &mut TestAppContext) {
+    let (workspace, backend, cx) = fixture(cx);
+    gateway(&workspace, &backend, "acme", cx);
+    open(&workspace, "gw:web", Tab::Members, cx);
+    names(&backend, cx);
+    // Alice owns Acme and created the project, so she has an admin row too.
+    let rows = json!({"data": [
+        {"subjectKind": "user", "subjectId": "p1", "role": "admin"},
+        {"subjectKind": "user", "subjectId": "carol", "role": "member"}
+    ]});
+    answer(&backend, &members("web"), Ok(rows), cx);
+    assert!(
+        !drawn(cx, "project-member-role-0"),
+        "Acme's owner is removed in Acme's Members"
+    );
+    assert!(drawn(cx, "project-member-role-1"), "Carol has a control");
+}
+
+#[gpui_kit::test]
+fn a_local_page_closes_when_projects_come_on(cx: &mut TestAppContext) {
+    let (workspace, backend, cx) = fixture(cx);
+    workspace.update(cx, |workspace, _| workspace.projects = vec![folder("web", None)]);
+    read(&workspace, account("acme", "p1"), cx);
+    answer(&backend, PROBE_PATH, refused(404, "not_found"), cx);
+    open(&workspace, "web", Tab::Setup, cx);
+    assert!(drawn(cx, "project-page-unavailable"));
+    workspace.update(cx, |workspace, cx| workspace.projects_refresh(cx));
+    cx.run_until_parked();
+    answer(&backend, PROBE_PATH, Ok(seeded()), cx);
+    assert!(!drawn(cx, "project-page"), "the Local page's line no longer holds");
+    let open = workspace.read_with(cx, |workspace, _| workspace.project_page.is_some());
+    assert!(!open);
+}
+
+#[gpui_kit::test]
 fn members_fail_alone_and_retry(cx: &mut TestAppContext) {
     let (workspace, backend, cx) = fixture(cx);
     gateway(&workspace, &backend, "acme", cx);

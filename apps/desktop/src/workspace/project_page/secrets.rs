@@ -93,6 +93,8 @@ impl ProjectPage {
         };
         if secrets.is_empty() {
             let shared_line = match shared {
+                Some(0) => format!("{} has no shared secrets yet.", self.org),
+                Some(1) => format!("Sessions still get {}'s 1 shared secret.", self.org),
                 Some(count) => format!("Sessions still get {}'s {count} shared secrets.", self.org),
                 None => format!("Sessions still get {}'s shared secrets.", self.org),
             };
@@ -146,6 +148,8 @@ impl ProjectPage {
                 .child(side_box(
                     &format!("From {}", self.org),
                     match shared {
+                        Some(0) => format!("{} has no shared secrets yet.", self.org),
+                        Some(1) => "1 shared secret reaches every project's sessions too.".to_string(),
                         Some(count) => format!("{count} shared secrets reach every project's sessions too."),
                         None => "Shared secrets reach every project's sessions too.".to_string(),
                     },

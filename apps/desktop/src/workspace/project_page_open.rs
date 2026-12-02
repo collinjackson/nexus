@@ -93,10 +93,17 @@ impl Workspace {
         }
     }
 
-    /// The open project page, unless the main area moved to another view since it opened: that closes it.
+    /// The open project page, unless the main area moved to another view since it opened, or the mode changed under
+    /// it (a Local page when projects come on, a Gateway page when they go off): either closes it.
     pub(super) fn render_project_page(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (page, _) = self.project_page.as_ref()?;
-        if page.read(cx).under != self.view_key() {
+        let local_page = matches!(page.read(cx).target, Target::Local { .. });
+        let mode_moved = match self.project_cloud(cx) {
+            Some(Cloud::Available) => local_page,
+            Some(Cloud::Unavailable(_)) => !local_page,
+            None => true,
+        };
+        if mode_moved || page.read(cx).under != self.view_key() {
             self.project_page = None;
             return None;
         }

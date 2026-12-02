@@ -177,7 +177,8 @@ impl ProjectPage {
             }
             head = head.child(add);
         }
-        if admin || count > 0 {
+        // A member has the ask line above instead: an empty lead would only leave a gap.
+        if admin {
             column = column.child(head);
         }
         if let Some(picker) = self.render_picker(&shown, palette, cx) {
@@ -250,13 +251,15 @@ impl ProjectPage {
             .map(|row| match row.subject {
                 Subject::Person => {
                     let person = people.iter().find(|person| person.id == row.id);
+                    let org_admin = person.is_some_and(|person| person.org_admin);
                     Shown {
                         name: person.map_or_else(|| row.id.clone(), |person| person.name.clone()),
                         detail: person_detail(person, &row.id),
                         team: false,
-                        // An organization admin is an admin here whatever the row says.
-                        admin: row.role == MemberRole::Admin || person.is_some_and(|person| person.org_admin),
-                        row: Some(row.clone()),
+                        // An organization admin is an admin here whatever the row says, and is removed in the
+                        // organization's Members, not here: a tag, no control.
+                        admin: row.role == MemberRole::Admin || org_admin,
+                        row: (!org_admin).then(|| row.clone()),
                     }
                 }
                 Subject::Team => {

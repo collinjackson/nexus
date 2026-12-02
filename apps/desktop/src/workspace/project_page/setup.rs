@@ -165,7 +165,8 @@ impl ProjectPage {
                             ),
                         ),
                 );
-            return body(column, Some(versions(&read, palette))).into_any_element();
+            let side = versions(&read, |id| self.person_name(id, cx), palette);
+            return body(column, Some(side)).into_any_element();
         }
         // No version saved and never checked: Needs setup.
         if setup.current_version.is_none() && status == SetupStatus::Unknown {
@@ -387,7 +388,8 @@ impl ProjectPage {
             },
             palette,
         )));
-        body(column, Some(versions(&read, palette))).into_any_element()
+        let side = versions(&read, |id| self.person_name(id, cx), palette);
+        body(column, Some(side)).into_any_element()
     }
 }
 
@@ -444,7 +446,7 @@ fn script_box(script: &str, failed: Option<&str>, palette: Palette) -> Div {
 }
 
 /// The versions on the side, newest first: the checked one marked, the current one with its state.
-fn versions(read: &SetupRead, palette: Palette) -> AnyElement {
+fn versions(read: &SetupRead, name_of: impl Fn(&str) -> String, palette: Palette) -> AnyElement {
     let setup = &read.setup;
     let rows = read.versions.iter().map(|version| {
         let current = setup.current_version == Some(version.version);
@@ -454,7 +456,11 @@ fn versions(read: &SetupRead, palette: Palette) -> AnyElement {
             _ if setup.verified_version == Some(version.version) => (Some(Lucide::Check), palette.status_running),
             _ => (None, palette.icon),
         };
-        let by = version.created_by.split('@').next().unwrap_or("").to_string();
+        let by = if version.created_by.is_empty() {
+            String::new()
+        } else {
+            name_of(&version.created_by)
+        };
         let meta = [by, when(&version.created_at)]
             .into_iter()
             .filter(|part| !part.is_empty())
