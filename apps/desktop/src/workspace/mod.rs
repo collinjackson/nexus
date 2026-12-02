@@ -153,6 +153,7 @@ mod plans_off;
 mod project_files;
 mod project_list;
 mod project_match;
+mod project_memory_menu;
 mod project_menu;
 mod project_menu_github;
 mod project_trust_menu;

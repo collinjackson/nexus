@@ -2539,13 +2539,18 @@ impl Host for GpuiHost {
             if request.agent.coding().is_none() {
                 // Checked at every start, never from a cache: a `nexus` installed or replaced since counts now.
                 let mut env = commit_environment(agent_env(), eligible);
-                if nexus_agent_memory::Store::local()
-                    .and_then(|store| store.enabled())
-                    .unwrap_or(false)
+                if request.memory_sharing == nexus_agent_memory::Sharing::Off
+                    || nexus_agent_memory::Store::local()
+                        .and_then(|store| store.enabled())
+                        .unwrap_or(false)
                 {
                     env.insert(
                         nexus_agent_memory::tools::AGENT_ENV.into(),
                         request.agent.as_str().into(),
+                    );
+                    env.insert(
+                        nexus_agent_memory::tools::SHARING_ENV.into(),
+                        request.memory_sharing.as_str().into(),
                     );
                 }
                 let runtime = tokio::task::spawn_blocking({
@@ -2622,6 +2627,11 @@ impl Host for GpuiHost {
             )
             .await?;
             let mut env = agent_env();
+            // A memory server the person configured themselves (one named nexus) inherits the session's mode too.
+            env.insert(
+                nexus_agent_memory::tools::SHARING_ENV.into(),
+                request.memory_sharing.as_str().into(),
+            );
             // Read Settings only for agents with an app-tool transport.
             let mut servers = if offers_tools {
                 crate::mcp::session_servers(&crate::desktop_settings::load())
@@ -2648,6 +2658,7 @@ impl Host for GpuiHost {
                     &mut own,
                     request.agent,
                     &request.thread_id,
+                    request.memory_sharing,
                 );
                 servers.insert(0, server);
                 values.extend(own);
