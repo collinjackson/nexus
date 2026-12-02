@@ -1,6 +1,6 @@
 //! The Assistant's routines for a native shell: the agent API's `/agent/routines` routes read strictly, as the kit's
 //! `agent-routines.ts`, and the words the sidebar and the routine's view say. Nexus GPUI draws them
-//! (`workspace/assistant_routines.rs` and `pages/assistant_views/routines.rs`).
+//! (`workspace/assistant_conversations.rs` and `pages/assistant_views/routines.rs`).
 //!
 //! - A routine is a prompt the Assistant runs on a schedule. Each run is done (with the Assistant's answer), nothing
 //!   new, or failed (with why).

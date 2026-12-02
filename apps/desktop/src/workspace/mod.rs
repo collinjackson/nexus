@@ -17,7 +17,6 @@ mod artifact_picker;
 mod assistant;
 mod assistant_conversations;
 mod assistant_errands;
-mod assistant_routines;
 mod assistant_title;
 mod backdrop;
 mod backdrop_live;
