@@ -12,6 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::code_dock::menu_box;
+use super::sidebar::Sidebar;
 use super::sidebar::{ROW, ROW_TEXT, hint, note, small_button};
 use super::{View, Workspace, glyph};
 use crate::code;
@@ -106,7 +107,7 @@ impl Workspace {
     /// Pin or unpin Gateway project `id` on this computer (`gateway_groups.rs`).
     pub(super) fn pin_gateway_project(&mut self, id: &str, pinned: bool, cx: &mut Context<Self>) {
         self.overlay.close_project_menu();
-        self.projects_mode.update(cx, |mode, _| mode.clear_errors());
+        self.org_scope.projects_mode.update(cx, |mode, _| mode.clear_errors());
         self.groups.groups.set_gateway_pin(id, pinned);
         self.save_groups();
         cx.notify();
@@ -116,7 +117,7 @@ impl Workspace {
     /// this computer" meanwhile. Show brings it back.
     pub(super) fn hide_gateway_project(&mut self, id: &str, hidden: bool, cx: &mut Context<Self>) {
         self.overlay.close_project_menu();
-        self.projects_mode.update(cx, |mode, _| mode.clear_errors());
+        self.org_scope.projects_mode.update(cx, |mode, _| mode.clear_errors());
         self.groups.groups.set_gateway_hidden(id, hidden);
         self.save_groups();
         cx.notify();
@@ -156,7 +157,7 @@ impl Workspace {
     /// the old one.
     pub(super) fn begin_project_rename(&mut self, lead: &str, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay.close_project_menu();
-        self.projects_mode.update(cx, |mode, _| mode.clear_errors());
+        self.org_scope.projects_mode.update(cx, |mode, _| mode.clear_errors());
         if self.projects_offline(cx) {
             return;
         }
@@ -168,7 +169,7 @@ impl Workspace {
         let subscription = cx.subscribe_in(&input, window, |this, state, event: &InputEvent, _, cx| match event {
             InputEvent::PressEnter { .. } => {
                 let name = state.read(cx).value().to_string();
-                if let Some(renaming) = this.project_renaming.take()
+                if let Some(renaming) = this.org_scope.project_ui.renaming.take()
                     && let Some(id) = super::gateway_groups::gateway_id(&renaming.id)
                 {
                     this.rename_gateway_project(id, name, cx);
@@ -176,13 +177,13 @@ impl Workspace {
                 cx.notify();
             }
             InputEvent::Blur => {
-                this.project_renaming = None;
+                this.org_scope.project_ui.renaming = None;
                 cx.notify();
             }
             _ => {}
         });
         input.update(cx, |state, cx| state.focus(window, cx));
-        self.project_renaming = Some(super::gateway_rows::ProjectRenaming {
+        self.org_scope.project_ui.renaming = Some(super::gateway_rows::ProjectRenaming {
             id: lead.to_string(),
             input,
             _subscription: subscription,
@@ -400,6 +401,7 @@ impl Workspace {
     /// outside a search, lets the person drag it to another place in the list (`project_drag.rs`).
     pub(super) fn render_plain_project(
         &self,
+        sb: &Sidebar,
         project: &project_groups::PlainProject,
         slot: Option<super::project_drag::ProjectSlot>,
         now: i64,
@@ -488,7 +490,7 @@ impl Workspace {
         } else {
             chats
                 .iter()
-                .map(|chat| self.render_filed_chat(chat, now, palette, cx))
+                .map(|chat| self.render_filed_chat(sb, chat, now, palette, cx))
                 .collect()
         };
         let head = match &slot {
@@ -503,7 +505,7 @@ impl Workspace {
             })
             .into_any_element();
         match slot {
-            Some(slot) => self.project_drop_target(block, slot, palette, cx),
+            Some(slot) => self.project_drop_target(sb, block, slot, palette, cx),
             None => block,
         }
     }
@@ -511,6 +513,7 @@ impl Workspace {
     /// A chat inside a project: the chat's row, set in under the project's name as a Code session's row is.
     pub(super) fn render_filed_chat(
         &self,
+        sb: &Sidebar,
         chat: &SessionSummary,
         now: i64,
         palette: Palette,
@@ -518,7 +521,7 @@ impl Workspace {
     ) -> AnyElement {
         div()
             .pl(px(super::sidebar::SESSION_INDENT - 8.))
-            .child(self.render_chat_row(chat, false, now, palette, cx))
+            .child(self.render_chat_row(sb, chat, false, now, palette, cx))
             .into_any_element()
     }
 
