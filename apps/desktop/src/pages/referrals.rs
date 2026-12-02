@@ -416,6 +416,16 @@ fn read_list(value: &Value) -> Option<ReferralList> {
     })
 }
 
+/// `GET /v1/referrals`: the person's code, and the first page of the people who joined.
+pub(crate) const LIST_PATH: &str = "/v1/referrals";
+
+/// The link an invitation text ends with (the Assistant's text card): None while the program is off or the link admits
+/// nobody, as the page hides it then.
+pub(crate) fn invite_link(value: &Value, site: &str) -> Option<String> {
+    let list = read_list(value)?;
+    (!link_closed(&list)).then(|| referral_link(site, &list.code))
+}
+
 /// The link to share: `/r/<code>` on Nexus UI's site.
 fn referral_link(site: &str, code: &str) -> String {
     format!("{}/r/{}", site.trim_end_matches('/'), encode(code))
@@ -476,7 +486,7 @@ impl ReferralsPage {
         self.first = Load::Loading;
         self.more.clear();
         self.more_error = None;
-        let request = self.ctx.gateway.query("/v1/referrals".into());
+        let request = self.ctx.gateway.query(LIST_PATH.into());
         super::read(cx, request, |this, answer, _| {
             if this.loading_more || !this.more.is_empty() {
                 return;
