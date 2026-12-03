@@ -822,7 +822,7 @@ impl Workspace {
                 cx,
             );
         }
-        self.composer_note = Some(format!("{line} It runs here now.").into());
+        self.composer.note = Some(format!("{line} It runs here now.").into());
         cx.notify();
     }
 
