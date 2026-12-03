@@ -983,6 +983,7 @@ struct Live {
     identity: Option<String>,
     agent: SessionAgent,
     saved_provider: bool,
+    started_mode: PermissionMode,
     /// Antigravity's launch arguments as this run started ([`harness::antigravity::args`]); empty for the other agents.
     antigravity_args: Vec<String>,
     recovery_identity: String,
@@ -2324,6 +2325,7 @@ impl Workbench {
                 .filter(|_| !state.done && state.stop.is_none())
                 .map(|mut capabilities| {
                     capabilities.connection = Some(Box::new(state.connection.clone()));
+                    capabilities.started_mode = Some(live.started_mode);
                     Box::new(capabilities)
                 })
         })
@@ -5000,6 +5002,7 @@ impl Workbench {
             identity: self.inner.host.session_choice_identity(),
             agent,
             saved_provider: record.summary.provider.is_some(),
+            started_mode: run.mode,
             antigravity_args,
             recovery_identity: self.inner.host.update_recovery_identity().unwrap_or_default(),
             scope: record.scope.clone(),
@@ -7295,7 +7298,7 @@ impl Workbench {
                 })?
             {
                 // A mode the running driver must refuse gives its descendants the same ceiling.
-                if harness::harness(live.agent).mode_change_requires_restart(before.permission_mode, mode) {
+                if harness::harness(live.agent).mode_change_requires_restart(live.started_mode, mode) {
                     lowered = None;
                 }
                 patch.permission_mode = None;

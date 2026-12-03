@@ -55,8 +55,7 @@ pub(crate) const ACP_PROFILE: Profile = Profile {
         requested: |mode, _| agent_of(mode),
         confirm_opening: false,
         accepts_unreported_opening: false,
-        // Plan only always switches live: its agent changes nothing, whatever rules the session started with.
-        at_start: |started, mode| mode != PermissionMode::Plan && rules(started) != rules(mode),
+        at_start: mode_requires_restart,
         opening_notice: |_| None,
     }),
     auto: None,
@@ -99,6 +98,11 @@ fn rules(mode: PermissionMode) -> [(&'static str, &'static str); 4] {
         ("webfetch", rest),
         ("external_directory", rest),
     ]
+}
+
+// The read-only Plan agent can run under any launch rules.
+fn mode_requires_restart(started: PermissionMode, mode: PermissionMode) -> bool {
+    mode != PermissionMode::Plan && rules(started) != rules(mode)
 }
 
 /// The config `mode` adds for OpenCode: its permission rules and the agent it opens on.
@@ -227,6 +231,10 @@ impl Harness for Opencode {
             settings.push(("default_agent", agent.to_owned()));
         }
         ModeSettings(settings)
+    }
+
+    fn mode_change_requires_restart(&self, started: PermissionMode, next: PermissionMode) -> bool {
+        mode_requires_restart(started, next)
     }
 
     fn offered_modes(&self) -> &'static [PermissionMode] {
