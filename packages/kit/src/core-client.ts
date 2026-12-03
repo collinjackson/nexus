@@ -94,7 +94,14 @@ import type {
   Connection,
   ConnectionScope,
   ConnectionsResponse,
+  ApprovedConnectorRequest,
   ConnectorAvailability,
+  ConnectorAvailabilityLevel,
+  ConnectorRequestList,
+  ConnectorRequestState,
+  CreateConnectorRequest,
+  CreatedConnectorRequest,
+  ConnectorRequest,
   DisconnectedResponse,
   OAuthFinishRequest,
   OAuthFinishedResponse,
@@ -1157,6 +1164,16 @@ export function createCoreClient(options: CoreClientOptions) {
     /** Rust gateway, owners and admins: who may use a connector. */
     setConnectorAvailability: (name: string, body: SetConnectorAvailability) =>
       call<ConnectorAvailability>("PUT", `/v1/policies/connectors/${encodeURIComponent(name)}`, body),
+    /** Rust gateway: the connector requests you may see. An admin sees the organization's unless `mine`. */
+    connectorRequests: (query: { state?: ConnectorRequestState; mine?: boolean } = {}) =>
+      call<ConnectorRequestList>("GET", `/v1/connector-requests${search({ state: query.state, mine: query.mine ? "true" : undefined })}`),
+    /** Rust gateway, a person: ask the admins to allow a connector that is off for you. */
+    requestConnector: (body: CreateConnectorRequest) => call<CreatedConnectorRequest>("POST", "/v1/connector-requests", body),
+    /** Rust gateway, owners and admins: approve a request; the connector turns on for its scope. */
+    approveConnectorRequest: (id: string, availability?: Exclude<ConnectorAvailabilityLevel, "disabled">) =>
+      call<ApprovedConnectorRequest>("POST", `/v1/connector-requests/${encodeURIComponent(id)}/approve`, availability ? { availability } : {}),
+    /** Rust gateway, owners and admins: decline a request; the connector stays as it is. */
+    declineConnectorRequest: (id: string) => call<ConnectorRequest>("POST", `/v1/connector-requests/${encodeURIComponent(id)}/decline`),
     /** Rust gateway: your own connections and the organization's. */
     connections: () => call<ConnectionsResponse>("GET", "/v1/connections"),
     /** Connect an account with the connector's form fields; the vendor checks them first. `org` needs an owner or admin. */
