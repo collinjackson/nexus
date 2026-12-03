@@ -913,6 +913,9 @@ impl Workspace {
         // A notify on the Workspace is what makes `render` bring its derived state up to date (`render_sync.rs`).
         let render_sync_observer = cx.observe_self(|this, _| this.render_sync.changed());
         let notices = notice_host::NoticeHost::mount(&mut subscriptions, panel, window, cx);
+        let crash_prompt = crash_prompt::CrashPrompt::mount(&mut subscriptions, window, cx);
+        let usage_prompt = usage_prompt::UsagePrompt::mount(cx);
+        let outside_prompt = outside_prompt::OutsidePrompt::mount(cx);
         let this = cx.entity().downgrade();
         subscriptions.push(cx.intercept_keystrokes(move |event, window, cx| {
             nexus_desktop_core::signals::input(&usage::window_key(window));
@@ -1178,7 +1181,14 @@ impl Workspace {
             code_pane: Default::default(),
             dock_height: Default::default(),
             notices,
-            prompts: notice_host::Prompts::new(update_toast, revoked_notice, offline_strip),
+            prompts: notice_host::Prompts::new(
+                update_toast,
+                revoked_notice,
+                offline_strip,
+                crash_prompt,
+                usage_prompt,
+                outside_prompt,
+            ),
             groups: Default::default(),
             session_anchor: None,
             custom_snooze: None,
@@ -4445,8 +4455,8 @@ impl Render for Workspace {
             .children(self.render_update_restart(palette, cx))
             .child(self.notices.clone())
             .children(self.render_file_picker())
-            .children(self.render_crash_prompt(palette, cx))
-            .children(self.render_usage_prompt(palette, cx))
+            .child(self.prompts.crash_prompt.clone())
+            .child(self.prompts.usage_prompt.clone())
             .children(self.render_link_menu())
             .children(self.render_feedback())
             .children(self.render_project_dialog(palette, cx))
@@ -4457,7 +4467,7 @@ impl Render for Workspace {
             .children(self.render_library_dialog(cx))
             .children(self.render_artifact_picker(palette, cx))
             .children(self.render_session_share(palette, cx))
-            .children(self.render_outside_prompt(palette, cx))
+            .child(self.prompts.outside_prompt.clone())
             .children(
                 self.render_image_viewer(palette, window, cx)
                     .map(|viewer| deferred(viewer).with_priority(3)),
