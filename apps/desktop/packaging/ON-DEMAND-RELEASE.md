@@ -147,7 +147,8 @@ Option A is safe because a tag only starts a run. The `plan` job refuses a tag t
 that does not match the app's version. A wrong tag stays, because only an admin deletes one: tag the next number.
 
 The ruleset also covers `cli-v*`, and "mobile release tags" covers `mobile-v*`. The `cli-release` and
-`mobile-release` environments have no reviewer: anyone with write access releases the CLI and the mobile app.
+`mobile-release` environments have no reviewer: anyone with write access releases the CLI and the mobile app. The
+mobile app releases from a run on `main`, which makes its own tag.
 To change only the desktop, move `v*` to a ruleset of its own.
 
 Option C needs the most settings. If the App pushes the tag, the run belongs to the App, not to the person who
