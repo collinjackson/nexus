@@ -1,6 +1,6 @@
 //! The project cloud parts that the projects mode (`models/projects_mode.rs`) decides: the project menu's Members,
 //! Setup and Secrets, which open the project page (`project_page/`), and the row's setup status chip. In Local mode the
-//! chip is greyed with one quiet line, and the menu rows open the page with every write off.
+//! chip shows nothing, and the menu rows open the page with every write off.
 //!
 //! The menu and the chip take the row's [`CloudLink`] (`Workspace::project_link`, `org_scope.rs`): `None` draws
 //! nothing. The run-location row takes the window's [`Cloud`] (`Workspace::project_cloud`, `org_scope.rs`).
@@ -181,25 +181,13 @@ pub(super) fn cloud_default_row(cloud: Option<Cloud>, row: Option<DefaultRow>, p
 
 /// A project row's setup status chip (design board CHIP). Cloud ready is a quiet cloud; Needs setup an outlined word;
 /// Verifying an arc and a word; Failed a red dot and a word on a faint red fill. Hover says what it means; a click
-/// opens the page on Setup. Nothing shows until the status is read. In Local mode the slot is greyed, with the line as
-/// its tooltip, and does nothing.
+/// opens the page on Setup. Nothing shows until the status is read, and nothing shows in Local mode.
 pub(super) fn status_slot(link: Option<CloudLink>, palette: Palette) -> Option<AnyElement> {
     let link = link?;
-    let id = SharedString::from(format!("project-status-{}", link.row));
-    if let Some(line) = link.cloud.unavailable() {
-        let slot = h_flex()
-            .id(id)
-            .debug_selector(|| "project-status-slot".into())
-            .flex_none()
-            .size(px(16.))
-            .justify_center()
-            .child(Icon::new(Lucide::Cloud).size(px(12.)).text_color(palette.icon));
-        return Some(
-            unavailable(slot)
-                .tooltip(move |window, cx| Tooltip::new(line.clone()).build(window, cx))
-                .into_any_element(),
-        );
+    if link.cloud.unavailable().is_some() {
+        return None;
     }
+    let id = SharedString::from(format!("project-status-{}", link.row));
     let setup = link.setup?;
     let status = setup.status?;
     let tip = chip_tip(&setup);
