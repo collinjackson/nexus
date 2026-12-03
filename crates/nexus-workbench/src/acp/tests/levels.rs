@@ -235,7 +235,9 @@ fn a_level_override_cannot_become_the_default_after_an_empty_model_reply() {
         config["configOptions"][1]["options"] = json!([{"value": "low"}, {"value": "high"}]);
         let result = if config_in_reply { config.clone() } else { json!({}) };
         reply(&mut driver, &low, result);
-        update_config(&mut driver, &config["configOptions"]);
+        if !config_in_reply {
+            update_config(&mut driver, &config["configOptions"]);
+        }
         let [default]: [Value; 1] = sent(&select_default(&mut driver)).try_into().expect("fallback default");
         assert_eq!(default["params"]["value"], "high");
         assert!(matches!(
@@ -261,4 +263,21 @@ fn a_pending_model_uses_only_a_notification_that_names_it() {
         .try_into()
         .expect("new model default");
     assert_eq!(default["params"]["value"], "medium");
+}
+
+#[test]
+fn a_required_launch_model_refusal_reports_only_the_fatal_error() {
+    let mut driver = antigravity(&Start {
+        model: Some("model-b"),
+        effort: Some(Effort::Low),
+        ..start()
+    });
+    driver.required_launch_model = true;
+    assert!(driver.prompt("hello".into(), vec![]).is_empty());
+    let opening = sent(&opened(&mut driver));
+    let model = opening.last().expect("model request");
+    assert_eq!(model["params"]["configId"], "model");
+    assert!(matches!(&refuse_model(&mut driver, model)[..], [
+        Out::Event(WbEvent::Error { text, .. }), Out::Close
+    ] if text == "Antigravity could not select this session's saved server model."));
 }

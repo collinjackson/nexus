@@ -943,10 +943,31 @@ impl Driver {
                 },
                 error,
             ) => {
-                if error.is_none() {
-                    self.level_taken(model_revision, &result);
-                }
-                self.level_answered(request, error.map_or(Ok(()), Err))
+                let result = match error {
+                    None => {
+                        self.level_taken(model_revision, &result);
+                        Ok(())
+                    }
+                    Some(error) => {
+                        // Other failures, such as authentication, keep the agent's own message.
+                        let invalid = code == Some(INVALID_PARAMS);
+                        let error = if invalid {
+                            self.unsupported_level().to_string()
+                        } else {
+                            error
+                        };
+                        Err(if request.is_none() {
+                            let suffix = if invalid { " This session uses its default." } else { "" };
+                            format!(
+                                "{} did not take this session's thinking level: {error}{suffix}",
+                                self.profile.name
+                            )
+                        } else {
+                            error
+                        })
+                    }
+                };
+                self.level_answered(request, result)
             }
             (
                 Asked::Model {

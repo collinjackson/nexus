@@ -280,13 +280,8 @@ impl Driver {
             }];
         }
         let mut out = Vec::new();
-        if let Err(error) = result {
-            out.push(Out::Event(WbEvent::Notice {
-                text: format!(
-                    "{} could not apply this session's thinking level. {error}",
-                    self.profile.name
-                ),
-            }));
+        if let Err(text) = result {
+            out.push(Out::Event(WbEvent::Notice { text }));
         }
         out.extend(self.settled());
         out
