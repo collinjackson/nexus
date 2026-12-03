@@ -97,9 +97,9 @@ impl Workspace {
         self.page_opening_auto = false;
         self.models_page.providers = None;
         // A search still on its way answers for the old organization.
-        self.palette.seq += 1;
-        self.palette.hits.clear();
-        self.palette.searching = false;
+        if let Some(open) = self.overlay.palette() {
+            open.entity.update(cx, |palette, cx| palette.org_changed(cx));
+        }
     }
 
     /// The window's account is `org`'s now (its first account, or a switch): new sessions start on the agent accounts
