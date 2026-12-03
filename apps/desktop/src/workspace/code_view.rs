@@ -1440,10 +1440,25 @@ impl Workspace {
             Some(seq) => ("fold-row", seq as u64),
             None => ("fold-row-syn", ix as u64),
         };
+        // Every row of a turn, a closed fold's header row among them, shows the turn's hover footer.
+        let turn = turn_of(&view.blocks, ix);
+        let track_turn = |row: Stateful<Div>, cx: &mut Context<Self>| {
+            row.when_some(turn, |row, seq| {
+                row.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    if let View::Code(view) = &mut this.view {
+                        if *hovered {
+                            view.hovered_turn = Some((ix, seq));
+                        } else if view.hovered_turn.is_some_and(|(row, _)| row == ix) {
+                            view.hovered_turn = None;
+                        }
+                        cx.notify();
+                    }
+                }))
+            })
+        };
         if place.hidden && moving.is_none() {
-            return div()
-                .id(row_id)
-                .w_full()
+            // A closed fold draws its header ("Used 7 tools") here, as the lead of its first hidden row.
+            return track_turn(div().id(row_id).w_full(), cx)
                 .children(lead)
                 .child(crate::motion::reveal(fold_id, false, None))
                 .into_any_element();
@@ -1642,28 +1657,13 @@ impl Workspace {
         let item = if rail { make_column().child(item) } else { item };
         // A block a message search hit opened at lights up for a moment (`code_jump.rs`).
         let lit = self.jump_lit(ix);
-        let turn = turn_of(&view.blocks, ix);
         let body = item.children(media);
         let body = if in_fold {
             crate::motion::reveal(fold_id, !place.hidden, Some(body.into_any_element())).into_any_element()
         } else {
             body.into_any_element()
         };
-        div()
-            .id(row_id)
-            .w_full()
-            .when_some(turn, |row, seq| {
-                row.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                    if let View::Code(view) = &mut this.view {
-                        if *hovered {
-                            view.hovered_turn = Some((ix, seq));
-                        } else if view.hovered_turn.is_some_and(|(row, _)| row == ix) {
-                            view.hovered_turn = None;
-                        }
-                        cx.notify();
-                    }
-                }))
-            })
+        track_turn(div().id(row_id).w_full(), cx)
             .when(lit, |row| row.bg(palette.selected))
             .children(lead)
             .child(body)
@@ -3187,10 +3187,9 @@ struct TurnFooter {
     answer: Option<String>,
 }
 
-/// The answer of the turn that ends at block `end`: its top-level text since the message it answers.
 /// The turn a row belongs to: the seq of the turn's end at or after it, before the next message. None for a message,
 /// or for a turn still running, which has no footer yet.
-fn turn_of(blocks: &[Block], ix: usize) -> Option<i64> {
+pub(super) fn turn_of(blocks: &[Block], ix: usize) -> Option<i64> {
     blocks.get(ix..)?.iter().find_map(|block| match block {
         Block::User { .. } => Some(None),
         Block::Turn { seq, .. } => Some(Some(*seq)),
@@ -3198,6 +3197,7 @@ fn turn_of(blocks: &[Block], ix: usize) -> Option<i64> {
     })?
 }
 
+/// The answer of the turn that ends at block `end`: its top-level text since the message it answers.
 pub(super) fn turn_answer(blocks: &[Block], end: usize) -> Option<String> {
     let start = blocks[..end.min(blocks.len())]
         .iter()
