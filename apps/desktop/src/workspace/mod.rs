@@ -42,13 +42,33 @@ mod code_media;
 mod code_pages;
 mod code_recovery;
 mod gateway_chat;
+mod gateway_groups;
+mod gateway_rows;
 mod kept_chats;
 mod launch_motion;
 mod live_chat;
+#[cfg(test)]
+mod local_mode_tests;
 mod missing_dialog;
+mod new_project;
+mod new_project_clone;
+#[cfg(test)]
+mod new_project_clone_tests;
+mod new_project_clone_view;
+mod new_project_people;
+mod new_project_people_view;
+#[cfg(test)]
+mod new_project_tests;
+mod new_project_view;
 mod permission_queue;
 mod project_dialog;
 mod project_drag;
+mod project_import_run;
+#[cfg(test)]
+mod project_import_tests;
+mod project_import_view;
+mod project_ui;
+mod projects_mode;
 mod setup_fix;
 mod share_ui;
 mod warm_chat;
@@ -68,6 +88,8 @@ mod code_view;
 pub(crate) mod commands_detach;
 mod composer;
 mod composer_indent;
+#[cfg(test)]
+mod composer_switch_tests;
 mod crash_prompt;
 mod crew_line;
 mod cross_project;
@@ -113,6 +135,8 @@ mod menu_side;
 mod message_actions;
 pub(crate) mod message_text;
 mod mic;
+mod mic_actions;
+mod mic_view;
 mod minimap;
 mod missing_agents;
 mod model_menu;
@@ -138,9 +162,13 @@ mod overlay;
 mod page_canvas;
 mod page_card;
 mod page_card_menu;
+mod page_comment_anchors;
+mod page_comment_rules;
+mod page_comments;
 mod page_header;
 mod page_loading;
 mod page_panel;
+mod palette_view;
 mod pane;
 mod pane_motion;
 mod panel_view;
@@ -151,6 +179,7 @@ mod plans_off;
 mod project_files;
 mod project_list;
 mod project_match;
+mod project_memory_menu;
 mod project_menu;
 mod project_menu_github;
 mod project_trust_menu;
@@ -206,6 +235,7 @@ mod session_start;
 mod session_tree;
 mod sessions_list;
 mod settings_access;
+mod settings_assistant;
 mod settings_registry;
 mod settings_results;
 mod settings_search;
@@ -488,8 +518,8 @@ pub struct Workspace {
     /// A Code session's pull request form (`pr_form.rs`). Not an overlay: it holds a typed title and description and
     /// a create in flight, so a popup opened over it leaves it. Opening a top bar panel replaces it.
     pr_form: Option<code_title::PrForm>,
-    /// The sidebar's own state: what is folded, hovered, dragged or filtered in it (`sidebar.rs`).
-    sidebar: sidebar::SidebarState,
+    /// The sidebar: its layout, and its view with what is folded, hovered, dragged or filtered in it (`sidebar.rs`).
+    sidebar: sidebar::SidebarFrame,
     /// The panel's Settings, while open: the App choices (`pages/desktop_app.rs`, compact), or none signed out.
     panel_settings: Option<panel_view::PanelSettings>,
     /// The panel's Move here: the chat the app window shows, and the watch on the app windows that keeps it current.
@@ -546,6 +576,11 @@ pub struct Workspace {
     /// The New session question about a project's own Claude settings (`claude_trust.rs`).
     claude_trust: claude_trust::Asks,
     composer_layout: composer::ComposerLayout,
+    /// Which conversation the composer serves, by the times it changed hands (`reset_chat`): the id of the rows over
+    /// its text, so each conversation's rows draw at rest when it opens and animate only for its own changes.
+    composer_owner: u64,
+    /// The height of the area Code sessions draw in, kept across sessions (`command_tray::Pane`).
+    code_pane: crate::command_tray::Pane,
     /// The floating composer's height, for the room under the transcript's end (`floating_dock.rs`).
     dock_height: floating_dock::DockHeight,
     /// The notice at the foot of the window, a view of its own (`notice_host.rs`).
@@ -658,7 +693,6 @@ pub struct Workspace {
     model_visible_rows: Vec<String>,
     model_scroll: ScrollHandle,
     /// The search palette's state ([`search`]).
-    palette: search::PaletteState,
     /// The artifact or page open in the Workbench's Artifacts tab (`page_panel.rs`).
     page: Option<page_panel::PagePanel>,
     /// Pages it showed lately, loaded but hidden, so going back to one is at once (`page_panel.rs`).
@@ -668,8 +702,8 @@ pub struct Workspace {
     file_picker: file_picker::PickerState,
     /// The Agents tab's pull request section (`pull_card.rs`).
     pull_card: pull_card::PullCard,
-    /// The sidebar and the main area as cached views (`pane.rs`).
-    panes: Option<(Entity<pane::Pane>, Entity<pane::Pane>)>,
+    /// The main area as a cached view (`pane.rs`). The sidebar is a view of its own (`sidebar.view`).
+    panes: Option<Entity<pane::Pane>>,
     /// The chat's and a Code session's transcripts as cached views, so a caret blink does not draw them (`pane.rs`).
     transcripts: pane::Transcripts,
     library: library_view::LibraryState,
@@ -815,8 +849,8 @@ impl Workspace {
                 .auto_grow(1, 10)
         });
         let model_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models"));
-        let palette_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search or jump to…"));
         let library_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search titles and people"));
+        let projects_mode = cx.new(|_| crate::models::projects_mode::ProjectsMode::default());
         let mut subscriptions = vec![
             // Enter sends; Shift+Enter is a new line.
             cx.subscribe_in(
@@ -851,14 +885,6 @@ impl Workspace {
                     this.model_scroll.set_offset(point(px(0.), px(0.)));
                     this.reveal_model_cursor();
                     cx.notify();
-                }
-            }),
-            cx.subscribe_in(&palette_input, window, |this, state, event: &InputEvent, _, cx| {
-                if let InputEvent::Change = event {
-                    let query = state.read(cx).value().to_string();
-                    if query != this.palette.query {
-                        this.palette_typed(query, cx);
-                    }
                 }
             }),
             cx.subscribe_in(&library_search, window, |this, state, event: &InputEvent, _, cx| {
@@ -897,6 +923,8 @@ impl Workspace {
                 cx.notify();
             }),
         ];
+        // Projects on or off, and the Gateway's projects (`models/projects_mode.rs`, `org_scope.rs`).
+        subscriptions.extend(Self::follow_projects(&projects_mode, cx));
         // A window that opens without the focus starts with a still caret.
         crate::motion::caret_follows_focus(window, cx);
         // Esc and Tab are read before any keybinding: the composer binds both for itself, and bindings run before
@@ -1087,36 +1115,16 @@ impl Workspace {
             gateway.restore();
         }
         let this = cx.entity();
-        let sidebar_pane = cx.new(|cx| pane::Pane::new(&this, pane::Region::Sidebar, cx));
         let center_pane = cx.new(|cx| pane::Pane::new(&this, pane::Region::Center, cx));
         let sidebar_filter = sidebar_filter::SidebarFilter::default();
         let sidebar_marks = sidebar_marks::Marks::new(&sidebar_filter.scroll, cx);
         let sidebar_edge_cue = sidebar_edge_cue::EdgeCue::new(&this, &sidebar_marks, &sidebar_filter.scroll, cx);
-        let sidebar = sidebar::SidebarState {
-            filter: sidebar_filter,
-            marks: sidebar_marks,
-            edge_cue: sidebar_edge_cue,
-            hold: Default::default(),
-            open: !panel,
-            size: sidebar_resize::SidebarSize::new(cx),
-            toggles: 0,
-            hovered_chat: None,
-            server_retries: HashMap::new(),
-            folded_projects: HashSet::new(),
-            project_show_all: HashSet::new(),
-            project_hover_motion: HashMap::new(),
-            project_fold_motion: HashMap::new(),
-            row_exits: Default::default(),
-            session_drag: Default::default(),
-            project_drag: Default::default(),
-            archived_open: false,
-            archived_fold_motion: folder_motion::Transition::settled(0.),
-            open_aside: HashSet::new(),
-            aside_fold_motion: HashMap::new(),
-            history_hover_motion: HashMap::new(),
-            sessions_step: Default::default(),
-            recent_folded: crate::paths::recent_folded(),
-        };
+        let sidebar = cx.new(|cx| sidebar::Sidebar::new(&this, sidebar_filter, sidebar_marks, sidebar_edge_cue, cx));
+        subscriptions.push(cx.subscribe_in(
+            &sidebar,
+            window,
+            |this, _, event: &sidebar::SidebarEvent, window, cx| this.on_sidebar_event(event, window, cx),
+        ));
         let transcripts = pane::Transcripts::new(&this, &center_pane, cx);
         let mut workspace = Workspace {
             #[cfg(test)]
@@ -1144,7 +1152,7 @@ impl Workspace {
             #[cfg(test)]
             account_view_fixture: false,
             view: View::Chat,
-            org_scope: org_scope::OrgScope::default(),
+            org_scope: org_scope::OrgScope::new(projects_mode),
             terminal_identity: None,
             inbox: 0,
             agent: agent_configured(),
@@ -1186,6 +1194,8 @@ impl Workspace {
             readiness: Default::default(),
             claude_trust: Default::default(),
             composer_layout: Default::default(),
+            composer_owner: 0,
+            code_pane: Default::default(),
             dock_height: Default::default(),
             notices,
             prompts: notice_host::Prompts::new(update_toast, revoked_notice, offline_strip),
@@ -1256,23 +1266,18 @@ impl Workspace {
             who_pays_open: None,
             model_visible_rows: Vec::new(),
             model_scroll: ScrollHandle::new(),
-            sidebar,
-            palette: search::PaletteState {
-                input: palette_input,
-                query: String::new(),
-                cursor: 0,
-                hits: Vec::new(),
-                seq: 0,
-                searching: false,
-                failed: false,
-                _debounce: None,
+            sidebar: sidebar::SidebarFrame {
+                view: sidebar,
+                open: !panel,
+                size: sidebar_resize::SidebarSize::new(cx),
+                toggles: 0,
             },
             page: None,
             kept_pages: Vec::new(),
             side: side_pane::SidePane::new(),
             file_picker: file_picker::PickerState::default(),
             pull_card: pull_card::PullCard::new(cx),
-            panes: Some((sidebar_pane, center_pane)),
+            panes: Some(center_pane),
             transcripts,
             library: library_view::LibraryState::new(),
             settings: settings_view::SettingsState::new(window, cx),
@@ -1550,6 +1555,8 @@ impl Workspace {
                 {
                     self.open_code_store(&org, window, cx);
                 }
+                // The projects of the account this sign-in was last in, before (or, offline, without) its account read.
+                self.projects_signed_in(cx);
             }
             Event::Account(account) => {
                 let authority = self.pending_account_authority.take();
@@ -1596,6 +1603,8 @@ impl Workspace {
                 self.open_code_store(&account.org.clone(), window, cx);
                 let before = self.org_scope.account.as_ref().map(|account| account.org.clone());
                 self.account_read(before.as_deref(), &account.org);
+                // Projects on or off for this organization: its saved mode now, the probe's answer later.
+                self.projects_account_read(&account, cx);
                 // A chat of the organization left behind is not this one's: sent in, it would go to the old session.
                 // The window lands as an idle one does (`last_place::landing`).
                 if self.org_scope.had_account
@@ -1681,11 +1690,7 @@ impl Workspace {
                     // The search palette with a query typed: `palette?q=dark mode`.
                     Some(path) if path.starts_with("palette?q=") => {
                         let query = path["palette?q=".len()..].to_string();
-                        self.open_palette(window, cx);
-                        self.palette
-                            .input
-                            .update(cx, |state, cx| state.set_value(query.clone(), window, cx));
-                        self.palette_typed(query, cx);
+                        self.open_palette_with(&query, window, cx);
                     }
                     Some(path) if path.starts_with("settings?q=") => {
                         let query = path["settings?q=".len()..].to_string();
@@ -1966,20 +1971,7 @@ impl Workspace {
             Event::Searched { seq, results } if seq & sidebar_filter::SEQ_BIT != 0 => {
                 self.filter_searched(seq, results, cx)
             }
-            Event::Searched { seq, results } if seq == self.palette.seq => {
-                self.palette.searching = false;
-                match results {
-                    Ok(hits) => {
-                        self.palette.hits = hits;
-                        self.palette.failed = false;
-                    }
-                    Err(_) => {
-                        self.palette.hits.clear();
-                        self.palette.failed = true;
-                    }
-                }
-            }
-            Event::Searched { .. } => {}
+            Event::Searched { seq, results } => self.palette_searched(seq, results, cx),
             Event::Framed(Ok(frame)) => {
                 crate::measure::page_mark("framed");
                 // The panel takes the Library row it came from, for its ⋯; a page refused here clears it.
@@ -2123,6 +2115,8 @@ impl Workspace {
         self.clear_navigation();
         self.settings.shell.positions.clear();
         self.leave_org(cx);
+        // The mode and the Gateway's projects (`models/projects_mode.rs`).
+        self.org_scope.projects_mode.update(cx, |mode, _| mode.forget());
         self.diff_comments.clear();
         self.replies.clear();
         self.forget_assistant();
@@ -2464,7 +2458,11 @@ impl Workspace {
     fn machines_changed(&mut self, cx: &mut Context<Self>) {
         let machines = self.machine_source.clone();
         self.servers = machines.servers();
-        sidebar_machines::settle_retries(&mut self.sidebar.server_retries, &self.servers);
+        let servers = self.servers.clone();
+        self.sidebar.edit(cx, |sidebar, cx| {
+            sidebar_machines::settle_retries(&mut sidebar.server_retries, &servers);
+            cx.notify();
+        });
         self.cloud_machines = machines.cloud();
         self.settle_wakes();
         self.cloud_panel_follow(cx);
@@ -2577,6 +2575,10 @@ impl Workspace {
                 this.code_refresh = None;
                 this.code_overview_loaded = true;
                 this.projects = projects;
+                // A folder added or a remote changed: its link to a Gateway project follows (`org_scope.rs`), and
+                // the import offer looks again at what could join.
+                this.link_project_folders(cx);
+                this.read_linked_for_offer(cx);
                 this.code_error = local_error.map(Into::into);
                 // A project can be selected after this read started. Let the queued read validate that selection.
                 if !this.code_refresh_again {
@@ -2600,9 +2602,13 @@ impl Workspace {
                     .chain(&this.archived_code)
                     .map(|session| session.id.clone())
                     .collect();
-                this.sidebar
-                    .row_exits
-                    .forget(|id| listed.contains(id), std::time::Instant::now(), cx.reduce_motion());
+                let reduced = cx.reduce_motion();
+                this.sidebar.edit(cx, |sidebar, cx| {
+                    sidebar
+                        .row_exits
+                        .forget(|id| listed.contains(id), std::time::Instant::now(), reduced);
+                    cx.notify();
+                });
                 this.note_seen(cx);
                 this.note_inbox_completion_seen(cx);
                 if let View::Code(view) = &this.view
@@ -3161,6 +3167,8 @@ impl Workspace {
 
     /// What `reset_chat` leaves behind, without choosing the next view.
     fn clear_chat(&mut self) {
+        // The composer passes to another conversation: its rows start at rest there.
+        self.composer_owner = self.composer_owner.wrapping_add(1);
         self.chat_open.kept.leave(self.current.as_deref(), &mut self.entries);
         self.chat_open.read.clear();
         self.launch_motion = Default::default();
@@ -3565,7 +3573,7 @@ impl Workspace {
         }
         // Over typed text in the palette, Cmd+J hands the text off, as the palette's first row.
         if self.overlay.palette().is_some() {
-            let text = self.hand_off_text();
+            let text = self.hand_off_text(cx);
             self.close_palette(window, cx);
             if let Some(text) = text {
                 return self.hand_off(text, window, cx);
@@ -3597,7 +3605,7 @@ impl Workspace {
         }
         let mut text = String::new();
         if self.overlay.palette().is_some() {
-            text = self.hand_off_text().unwrap_or_default();
+            text = self.hand_off_text(cx).unwrap_or_default();
             self.close_palette(window, cx);
         }
         self.new_errand(text, window, cx);
@@ -3631,6 +3639,9 @@ impl Workspace {
             return;
         }
         if self.project_dialog_key(keystroke, window, cx) {
+            return;
+        }
+        if self.new_project_key(keystroke, window, cx) || self.import_sheet_key(keystroke, window, cx) {
             return;
         }
         if self.artifact_picker_key(keystroke, window, cx) {
@@ -4170,6 +4181,7 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _timed = crate::measure::renders::workspace();
         self.sync_model_rows();
         // The transcript's pane is cached: a focus set while drawing draws it again on the next frame.
         if self.sync_agent_focus() {
@@ -4285,7 +4297,7 @@ impl Render for Workspace {
                             .flex_1()
                             .min_w(px(0.))
                             .h_full()
-                            .children(self.panes.as_ref().map(|(_, center)| {
+                            .children(self.panes.as_ref().map(|center| {
                                 // A chat's or a Code session's transcript is a cached pane of its own (`pane.rs`), and
                                 // GPUI draws again every cached view inside one it draws again: there, the main area
                                 // is not cached, so a caret blink keeps the transcript and draws only the composer.
@@ -4411,9 +4423,11 @@ impl Render for Workspace {
                     )
                 },
             )
-            .when(self.overlay.palette().is_some(), |root| {
-                root.child(deferred(self.render_palette(palette, cx)).with_priority(2))
-            })
+            .children(
+                self.overlay
+                    .palette()
+                    .map(|open| deferred(open.entity.clone()).with_priority(2)),
+            )
             .children(self.render_update_toast(palette, cx))
             .children(self.render_revoked_notice(palette, cx))
             .children(
@@ -4430,6 +4444,8 @@ impl Render for Workspace {
             .children(self.render_link_menu())
             .children(self.render_feedback(palette, cx))
             .children(self.render_project_dialog(palette, cx))
+            .children(self.groups.new_project.as_ref().map(|(dialog, _)| dialog.clone()))
+            .children(self.groups.import_sheet.as_ref().map(|(sheet, _)| sheet.clone()))
             .children(self.render_missing_dialog(palette, cx))
             .children(self.render_chat_share(cx))
             .children(self.render_library_dialog(cx))

@@ -78,11 +78,14 @@ mod web;
 mod windows;
 mod workspace;
 
+mod models;
 mod services;
 mod ui;
 // Old module paths (`crate::wakeups`, `super::tokens`, ...) keep working through these re-exports.
 #[rustfmt::skip]
 pub(crate) use services::{app_id, canon_keys, channel, computer_name, connectivity, connector_gap, docs, frame_prefetch, github_cli, http, internal_access, keychain, layout_dump, links, live_fields, local_providers_opt_in, local_store, managed, microphones, outbox, owner, redact, secret_request, stream, ui_thread, update_recovery, vault_device, wakeups, watchdog};
+#[allow(unused_imports)]
+pub(crate) use models::{project_create, project_import, project_store, projects_mode};
 #[cfg(unix)]
 pub(crate) use services::stdio;
 #[allow(unused_imports)]
@@ -397,7 +400,26 @@ fn show_notifications(mut notifications: futures::channel::mpsc::UnboundedReceiv
     })
     .detach();
     cx.on_system_notification_response(move |response, cx| {
+        // "Mute": the session's later moments stay quiet (Settings lists it); no window comes forward.
+        if response.action_id.as_deref() == Some(notify::MUTE) {
+            if let Err(error) = notify::mute(&response.tag) {
+                eprintln!("nexus-desktop: notifications: mute: {error}");
+            }
+            return;
+        }
         let opens = notify::clicked(&response.tag);
+        // "Send to the agent": the pull request change goes to the session's agent, as the pull request card sends it.
+        if response.action_id.as_deref() == Some(notify::SEND)
+            && let Some(notify::Opens { thread_id, .. }) = opens.clone()
+        {
+            cx.spawn(async move |_| {
+                if let Err(error) = crate::pr_watch::send(thread_id).await {
+                    eprintln!("nexus-desktop: notifications: send to the agent: {error}");
+                }
+            })
+            .detach();
+            return;
+        }
         // "Allow once": the approval is answered where the session runs, and no window comes forward. With no window
         // that runs it (the Nexus app holds the sessions), the session opens instead.
         if response.action_id.as_deref() == Some(notify::ALLOW)

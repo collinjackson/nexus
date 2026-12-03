@@ -135,7 +135,7 @@ impl AgentPage {
     fn read_referral_link(&mut self, cx: &mut Context<Self>) {
         self.texts.link = Link::Reading;
         let site = self.ctx.gateway.site_url();
-        let request = self.ctx.gateway.query(crate::pages::referrals::LIST_PATH.into());
+        let request = self.ctx.gateway.query(nexus_client::account::REFERRALS.into());
         crate::pages::read(cx, request, move |page, answer, _| {
             let link = answer
                 .ok()

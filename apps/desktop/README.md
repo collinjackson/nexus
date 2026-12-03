@@ -182,7 +182,7 @@ Install the toolchain once:
 
 | | What to install |
 | --- | --- |
-| Everyone | Rust 1.97 (`rustup toolchain install 1.97`), matching the build |
+| Everyone | Rust 1.97 through rustup. `rust-toolchain.toml` pins it, and rustup installs it on first use. |
 | macOS | The Xcode command line tools (`xcode-select --install`), cmake and Ninja (`brew install cmake ninja`). GPUI compiles its Metal shaders at run time, so full Xcode is not needed. |
 | Linux (Arch) | `sudo pacman -S base-devel clang cmake fontconfig freetype2 wayland libxkbcommon libxkbcommon-x11 libxcb vulkan-icd-loader ninja alsa-lib gtk3 libayatana-appindicator` and your GPU's Vulkan driver |
 | Linux (Debian, Ubuntu) | `sudo apt install build-essential clang cmake libfontconfig-dev libfreetype-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libvulkan1 ninja-build libasound2-dev libgtk-3-dev libayatana-appindicator3-dev` |
@@ -191,7 +191,7 @@ Install the toolchain once:
 Then, from this folder:
 
 ```sh
-cargo +1.97 run --locked --release
+cargo run --locked --release
 ```
 
 The first build takes several minutes. Use the committed `Cargo.lock`.
@@ -201,14 +201,14 @@ To build while you use the computer for other things (a call, say), give the bui
 cores:
 
 ```sh
-nice -n 19 ionice -c 3 cargo +1.97 build --locked --release -j 4
+nice -n 19 ionice -c 3 cargo build --locked --release -j 4
 ```
 
 Later builds recompile only this crate, about 1.5 minutes with `--release` for a one-line edit (73–103 s, measured).
 For the edit loop, use the `fast` profile:
 
 ```sh
-cargo +1.97 run --locked --profile fast
+cargo run --locked --profile fast
 ```
 
 It optimizes every dependency as `release` does, so GPUI, web frames and images run at the same speed.
@@ -225,7 +225,7 @@ Two variables skip work that every worktree repeats:
 Point it at another Gateway with `NEXUS_URL`, as the CLI does:
 
 ```sh
-NEXUS_URL=http://localhost:8080 cargo +1.97 run --locked --release
+NEXUS_URL=http://localhost:8080 cargo run --locked --release
 ```
 
 The app logs to stderr. By default it prints warnings and one line for each step of its start: the Gateway, the
@@ -271,6 +271,15 @@ With `NEXUS_DESKTOP_MEASURE_PAGES` set, the measured send is followed by a page 
 On macOS, measure the `dist` package (`packaging/package.sh`): the bare release binary has no CEF beside it, so a
 page never opens.
 Set `NEXUS_WEB_TRACE=1` when collecting embedded-page frame traces.
+
+A debug build, and a measuring one, also counts how many times each part of the window draws while a chat answer
+streams, and times `Workspace::render` (`measure::renders`). After the answer it logs one line such as
+`renders: one streamed reply drew Workspace 7 times (3.10 ms in its render, p50 0.40 ms, p95 0.90 ms a frame), the chat
+transcript 7, the main area 7 and the sidebar 0`.
+With the layout dump on (`NEXUS_LAYOUT_DUMP`, as the polish tools run it) it also logs a `renders: burst drew ...` line
+for every burst of frames, once the window has rested for 300 ms, so a hover or a fold has its own count.
+GPUI draws every view above a changed one, so `Workspace` draws on every frame. The sidebar is a view of its own and
+the transcript is a cached pane (`workspace/pane.rs`): their counts say whether a frame reused them.
 
 ## Package it
 
