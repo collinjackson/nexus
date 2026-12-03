@@ -3947,6 +3947,11 @@ impl Workspace {
                 cx.notify();
                 return;
             }
+            // A section's name being edited keeps its old one; a new section still empty goes away.
+            if self.finish_section_rename(true, cx) {
+                cx.stop_propagation();
+                return;
+            }
             if matches!(self.view, View::Settings(_)) {
                 if !self.settings.shell.query.read(cx).value().is_empty() {
                     self.settings

@@ -1412,6 +1412,7 @@ impl Workspace {
                         let row = self.filter_cursor_mark(sb, row, &open, palette);
                         let slot = listed.clone().map(|listed| super::session_drag::RowSlot {
                             project: project.id.clone(),
+                            section: None,
                             members: members.clone(),
                             listed,
                             top: top.to_string(),
@@ -1609,6 +1610,13 @@ impl Workspace {
                     }
                 }))
         };
+        // New section comes first, over a line (board M4): a section is the person's, across projects.
+        let new_section = menu_row("project-new-section", Lucide::ListPlus, tr("New section"), palette)
+            .debug_selector(|| "project-new-section".into())
+            .on_click(cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.new_section(None, window, cx);
+            }));
         div().absolute().right_0().top(px(ROW)).child(
             deferred(
                 anchored()
@@ -1617,8 +1625,9 @@ impl Workspace {
                     .snap_to_window_with_margin(px(8.))
                     .child(
                         // Reserve the full height for window snapping. Late reads must leave Archive in place.
-                        // A minimum, so the cloud parts under the actions still count toward the height.
-                        div().min_h(px(6. * MENU_ROW_HEIGHT + 12.)).child(
+                        // A minimum, so the cloud parts under the actions still count toward the height: New
+                        // section's row and its line are in it.
+                        div().min_h(px(7. * MENU_ROW_HEIGHT + 21.)).child(
                             menu_box(
                                 SharedString::from(format!("project-menu-{}", project.id)),
                                 240.,
@@ -1629,6 +1638,8 @@ impl Workspace {
                                 this.overlay.close_project_menu();
                                 cx.notify();
                             }))
+                            .child(new_section)
+                            .child(super::code_dock::menu_divider(palette))
                             .child(pin)
                             .child(archive)
                             .children(self.render_project_trust(&project.id, ids, palette, window, cx))
