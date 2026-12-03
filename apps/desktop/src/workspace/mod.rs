@@ -84,6 +84,7 @@ pub(crate) use code_dock::menu_item_hover;
 mod auto_preview;
 mod auto_route_preview;
 pub(crate) mod browser_detach;
+mod code_session;
 #[cfg(test)]
 mod code_start_tests;
 mod code_title;
@@ -543,7 +544,9 @@ pub struct Workspace {
     code_refresh: Option<Task<()>>,
     code_refresh_again: bool,
     projects: Vec<CodeProject>,
-    working_times: working_times::WorkingTimes,
+    /// What the window keeps for Code sessions apart from the open one's view: running clocks, shares, forks, diff
+    /// comments, the top bar's fit and the Artifacts tab's page (`code_session.rs`).
+    code_state: code_session::CodeSessionState,
     /// The Code session row under the pointer: its actions, and its card once the pointer rests.
     peek: session_peek::Peek,
     code_error: Option<SharedString>,
@@ -554,8 +557,6 @@ pub struct Workspace {
     /// This build's hold on the Code sessions (`code_run.rs`), shared by every window (`windows.rs`): `None` while the
     /// Nexus app owns them, and then the sessions are read-only here and `owner` says why.
     runner: Option<Rc<CodeRunner>>,
-    #[cfg(test)]
-    run_fixtures: HashMap<String, runs::Runs>,
     /// The servers and the cloud machines (`machines.rs`), as the sidebar groups them.
     machine_source: Arc<crate::machines::Machines>,
     servers: Vec<crate::machines::ServerView>,
@@ -596,9 +597,6 @@ pub struct Workspace {
     custom_snooze: Option<session_menu::CustomSnooze>,
     /// The open chat's share sheet, its title being edited in the top bar, and whether it is archived.
     chat_share: Option<Entity<chat_share::ChatShare>>,
-    session_share: Option<session_share::SessionShare>,
-    /// Code sessions shared with Keep updated from this window, by id: each turn's end shares them again in place.
-    followed_shares: HashMap<String, session_share::Followed>,
     chat_rename: Option<(Entity<InputState>, Subscription)>,
     chat_archived: bool,
     /// What the sidebar's "Archived" group holds.
@@ -607,10 +605,6 @@ pub struct Workspace {
     /// This computer's archived projects, each with Unarchive in the "Archived" group.
     archived_projects: Vec<crate::code::ArchivedProject>,
     renaming: Option<session_menu::Renaming>,
-    /// The open Fork page's points (`fork_points.rs`).
-    fork_points: Option<fork_points::ForkPoints>,
-    /// The fork being made: one at a time.
-    forking: Option<fork_points::Forking>,
     /// The sidebar's Add a project popover (Open a folder, Clone a repository), when open.
     clone_form: Option<clone_form::CloneForm>,
     project_dialog: Option<project_dialog::ProjectDialog>,
@@ -662,9 +656,6 @@ pub struct Workspace {
     draft_memory_identity: uuid::Uuid,
     draft_attachments: Vec<(bool, u64)>,
     draft_text: SharedString,
-    /// Comments on diff lines waiting in each Code session's draft, from Changes (`nexus_workbench::diff_comment`):
-    /// chips over the composer, sent ahead of the text.
-    diff_comments: HashMap<String, Vec<nexus_workbench::diff_comment::DiffComment>>,
     /// Passages of answers and their replies waiting over a Code session's composer (`stacked_replies.rs`).
     replies: stacked_replies::Replies,
     /// A sent message's files while they go up in pieces (`uploads.rs`).
@@ -704,9 +695,6 @@ pub struct Workspace {
     library_opening: Option<String>,
     /// A chat answer's page (id, version) being opened, until its frame arrives.
     page_opening: Option<(String, u32)>,
-    /// A Code session's page in the Artifacts tab, and the event of its newest write when it opened: a later write
-    /// makes its cards load it again.
-    code_page_seen: Option<(String, i64)>,
     /// The newest version seen of each page, for the Artifacts header's version stepper (`artifact_switcher.rs`).
     page_versions: artifact_switcher::PageVersions,
     /// Whether that page opens on its own, beside a running chat: it does not start in full view.
@@ -740,8 +728,6 @@ pub struct Workspace {
     side_layout: (bool, bool),
     /// The chat column's width at the last frame (`chat_column.rs`).
     chat_column: chat_column::ChatColumn,
-    /// How much the open Code session's top bar sheds to fit (`title_fit.rs`).
-    title_fit: code_title::title_fit::TitleFit,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
     _events: Task<()>,
@@ -1160,14 +1146,12 @@ impl Workspace {
             code_refresh: None,
             code_refresh_again: false,
             projects: Vec::new(),
-            working_times: working_times::WorkingTimes::default(),
+            code_state: code_session::CodeSessionState::default(),
             peek: session_peek::Peek::default(),
             code_error: None,
             code_overview_loaded: false,
             new_session_unsettled: false,
             runner: None,
-            #[cfg(test)]
-            run_fixtures: HashMap::new(),
             machine_source: machines.clone(),
             servers: machines.servers(),
             cloud_machines: machines.cloud(),
@@ -1192,16 +1176,12 @@ impl Workspace {
             session_anchor: None,
             custom_snooze: None,
             chat_share: None,
-            session_share: None,
-            followed_shares: HashMap::new(),
             chat_rename: None,
             chat_archived: false,
             archived_chats: None,
             archived_code: Vec::new(),
             archived_projects: Vec::new(),
             renaming: None,
-            fork_points: None,
-            forking: None,
             clone_form: None,
             project_dialog: None,
             artifact_picker: None,
@@ -1233,7 +1213,6 @@ impl Workspace {
             draft_memory_identity: uuid::Uuid::new_v4(),
             draft_attachments: Vec::new(),
             draft_text: SharedString::default(),
-            diff_comments: HashMap::new(),
             replies: stacked_replies::Replies::new(window, cx),
             uploading: None,
             file_drag: false,
@@ -1265,7 +1244,6 @@ impl Workspace {
             library_search,
             library_opening: None,
             page_opening: None,
-            code_page_seen: None,
             page_versions: Default::default(),
             page_opening_auto: false,
             inbox_state: inbox_view::InboxState::new(),
@@ -1290,7 +1268,6 @@ impl Workspace {
             find: Default::default(),
             side_layout: (false, false),
             chat_column: Default::default(),
-            title_fit: Default::default(),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
             _events: events_task,
@@ -2094,7 +2071,7 @@ impl Workspace {
         self.leave_org(cx);
         // The mode and the Gateway's projects (`models/projects_mode.rs`).
         self.org_scope.projects_mode.update(cx, |mode, _| mode.forget());
-        self.diff_comments.clear();
+        self.code_state.diff_comments.clear();
         self.replies.clear();
         self.forget_assistant();
         // The pick and the list belong to the account that is gone: a sign-in as someone else, or on another Gateway,
@@ -4418,7 +4395,7 @@ impl Render for Workspace {
             .children(self.render_crash_prompt(palette, cx))
             .children(self.render_usage_prompt(palette, cx))
             .children(self.render_link_menu())
-            .children(self.render_feedback(palette, cx))
+            .children(self.render_feedback())
             .children(self.render_project_dialog(palette, cx))
             .children(self.groups.new_project.as_ref().map(|(dialog, _)| dialog.clone()))
             .children(self.groups.import_sheet.as_ref().map(|(sheet, _)| sheet.clone()))
