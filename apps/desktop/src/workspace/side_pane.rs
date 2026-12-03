@@ -2407,11 +2407,7 @@ impl Workspace {
         // Keep the close button at the Workbench's far right, including when its head sits in the title bar.
         // The session head shows the open button only while the Workbench is closed.
         let close = true;
-        let window_controls = if in_title && !cfg!(target_os = "macos") {
-            102.
-        } else {
-            0.
-        };
+        let window_controls = if in_title { window_controls_width(window) } else { 0. };
         // The page's header has its own Full view, the same state as maximizing on Artifacts: one control, not two.
         let maximize = !empty
             && match self.side.tool {
@@ -2687,7 +2683,10 @@ impl Workspace {
                 // fixed `full` ran past the bar by the toggle's width and clipped the restore button off its end.
                 .when(settled_full || growing, |slot| slot.flex_1().min_w(px(0.)))
                 .when(!settled_full && !growing, |slot| {
-                    slot.w(px(frame.slide_width(width, full).unwrap_or(width))).flex_none()
+                    // GPUI Kit's window controls follow the head at the bar's right end, over the pane's right edge:
+                    // the head takes the pane's width less theirs, so its left edge meets the divider below it.
+                    let head_width = frame.slide_width(width, full).unwrap_or(width) - window_controls;
+                    slot.w(px(head_width.max(0.))).flex_none()
                 })
                 .child(head)
                 .when(!settled_full, |slot| slot.child(super::hairline(palette).left_0()))
@@ -3332,6 +3331,22 @@ mod pending_tests {
         assert!(cx.debug_bounds("draft-command-row-1").is_none());
         workspace.update_in(cx, |workspace, _, _| workspace.side.clear_private_terminals());
     }
+}
+
+/// The width of GPUI Kit's window controls at the title bar's right end (`gpui_component::title_bar`). macOS has none
+/// there: its traffic lights sit at the left. Linux has none under server-side decorations: the window manager draws
+/// them. Elsewhere each control is `TITLE_BAR_HEIGHT` wide: close, plus minimize and maximize where the window allows.
+fn window_controls_width(window: &Window) -> f32 {
+    if cfg!(target_os = "macos") {
+        return 0.;
+    }
+    #[cfg(target_os = "linux")]
+    if !matches!(window.window_decorations(), Decorations::Client { .. }) {
+        return 0.;
+    }
+    let supported = window.window_controls();
+    let buttons = 1 + usize::from(supported.minimize) + usize::from(supported.maximize);
+    buttons as f32 * f32::from(gpui_kit::component::TITLE_BAR_HEIGHT)
 }
 
 /// A shortcut in a menu row: one small filled keycap per key, as Linear's menus.
