@@ -925,7 +925,10 @@ impl DevicesPage {
             } else {
                 ("Can't control now", p.steel())
             };
-            let mut detail = vec![format!("Added {}", ui::day(&device.created_at))];
+            let mut detail: Vec<String> = seen_text(self.last_seen.get(&device.id).copied(), now_ms())
+                .into_iter()
+                .collect();
+            detail.push(format!("Added {}", ui::day(&device.created_at)));
             if controller.connected_here {
                 detail.push("Connected here".into());
             }
@@ -1333,6 +1336,17 @@ fn controller_rows<'a>(
         .collect()
 }
 
+/// "Online" for a device seen within the last minute, else "Last seen 5 minutes ago"; nothing for a device that never
+/// said it is here (a computer, or a Gateway without the route).
+fn seen_text(seen: Option<i64>, now: i64) -> Option<String> {
+    let seen = seen?;
+    Some(if nexus_client::devices::online(seen, now) {
+        "Online".into()
+    } else {
+        format!("Last seen {}", crate::code::message_time(seen, now).to_lowercase())
+    })
+}
+
 /// All devices in three groups, each newest first: active (trusted, or waiting within the pairing window), expired
 /// pairings, and revoked. Only the first group counts as active: an expired pairing can never be approved.
 fn table_groups(devices: &[Device], now: i64) -> [Vec<&Device>; 3] {
@@ -1352,7 +1366,23 @@ fn table_groups(devices: &[Device], now: i64) -> [Vec<&Device>; 3] {
 
 #[cfg(test)]
 mod tests {
-    use super::{Lucide, controller_rows, device_icon, short_code, table_groups, time_left};
+    use super::{Lucide, controller_rows, device_icon, seen_text, short_code, table_groups, time_left};
+
+    #[test]
+    fn a_phone_seen_within_a_minute_is_online_else_says_when_it_was_last_seen() {
+        let now = 10_000_000;
+        assert_eq!(seen_text(Some(now - 20_000), now).as_deref(), Some("Online"));
+        assert_eq!(seen_text(Some(now - 59_999), now).as_deref(), Some("Online"));
+        assert_eq!(
+            seen_text(Some(now - 60_000), now).as_deref(),
+            Some("Last seen 1 minute ago")
+        );
+        assert_eq!(
+            seen_text(Some(now - 3 * 3_600_000), now).as_deref(),
+            Some("Last seen 3 hours ago")
+        );
+        assert_eq!(seen_text(None, now), None, "a device that never said it is here");
+    }
 
     #[test]
     fn lists_each_controller_gateway_lists_as_trusted_in_the_runners_order() {
