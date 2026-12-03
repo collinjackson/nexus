@@ -28,7 +28,7 @@ fn window(
 ) {
     let (workspace, backend, cx) = fixture(cx);
     workspace.update_in(cx, |workspace, window, cx| {
-        let projects_mode = workspace.projects_mode.clone();
+        let projects_mode = workspace.org_scope.projects_mode.clone();
         let follow = cx.observe_in(&projects_mode, window, |this, _, window, cx| {
             this.follow_cloud_default(window, cx)
         });

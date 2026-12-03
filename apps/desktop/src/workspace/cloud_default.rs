@@ -99,7 +99,7 @@ impl Workspace {
         };
         let summary = view.shown().into_iter().find(|project| project.id == id)?;
         Some(InProject {
-            name: self.projects_mode.read(cx).name_of(summary),
+            name: self.org_scope.projects_mode.read(cx).name_of(summary),
             repo: summary.repos.first().and_then(|repo| cloud_repo(&repo.key)),
             keys: summary.repos.iter().map(|repo| repo.key.to_lowercase()).collect(),
             id,
@@ -108,7 +108,7 @@ impl Workspace {
 
     /// Where a new session in `project` runs when the person has not picked.
     pub(super) fn cloud_default(&self, project: &InProject, cx: &App) -> RunDefault {
-        let mode = self.projects_mode.read(cx);
+        let mode = self.org_scope.projects_mode.read(cx);
         let status = mode.setup_of(&project.id).and_then(|setup| setup.status).or_else(|| {
             mode.gateway_projects()
                 .and_then(|listed| listed.projects.iter().find(|summary| summary.id == project.id))
@@ -123,7 +123,7 @@ impl Workspace {
         self.cloud_ui.run_picked = false;
         if let Some(project) = &project {
             let id = project.id.clone();
-            self.projects_mode.update(cx, |mode, cx| mode.read_status(&id, cx));
+            self.org_scope.projects_mode.update(cx, |mode, cx| mode.read_status(&id, cx));
         }
         self.cloud_ui.project = project;
         self.follow_cloud_default(window, cx);
