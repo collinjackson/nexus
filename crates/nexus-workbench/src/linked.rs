@@ -153,6 +153,7 @@ pub enum OrchCode {
     OrgMismatch,
     /// The host has no list prices at all, so the tree's spend can't be counted.
     UnpricedModel,
+    UnknownModel,
     /// The person turned off "Enable cross-agent subsessions": a subsession runs only its parent's agent.
     AgentNotAllowed,
     /// The project a start names is not open in Nexus, or is archived.
@@ -180,6 +181,8 @@ pub enum OrchCode {
 pub struct OrchError {
     pub code: OrchCode,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) candidates: Option<Vec<String>>,
 }
 
 impl OrchError {
@@ -187,6 +190,7 @@ impl OrchError {
         OrchError {
             code,
             message: message.into(),
+            candidates: None,
         }
     }
 }
@@ -1368,6 +1372,7 @@ mod tests {
             (OrchCode::CrossProject, "cross_project"),
             (OrchCode::WorktreesUnavailable, "worktrees_unavailable"),
             (OrchCode::BadInput, "bad_input"),
+            (OrchCode::UnknownModel, "unknown_model"),
             (OrchCode::NotYourSession, "not_your_session"),
             (OrchCode::NoParent, "no_parent"),
             (OrchCode::Halted, "halted"),

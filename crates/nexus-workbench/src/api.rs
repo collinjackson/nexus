@@ -712,6 +712,7 @@ struct QueueHoldArgs {
 
 impl Api {
     pub fn new(wb: Workbench, machine: Arc<dyn Machine>) -> Api {
+        let _ = wb.inner.machine.set(machine.clone());
         Api {
             wb,
             machine,

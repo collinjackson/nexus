@@ -4217,6 +4217,7 @@ mod tests {
             id: "team/model".into(),
             name: "Team model".into(),
             efforts: vec![Effort::Low],
+            effort_in_id: false,
             resolved_id: None,
             fast: false,
         }];
