@@ -3,7 +3,7 @@
 mod test_backend;
 
 use super::super::{Auth, Workspace, machine_source::MachineSource};
-use super::{Cloud, cloud_default_row, cloud_parts};
+use super::{Cloud, cloud_default_row, cloud_parts, status_slot};
 use crate::gateway::Account;
 use crate::models::projects_mode::{Mode, PROBE_DEADLINE};
 use futures::channel::mpsc;
