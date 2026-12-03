@@ -250,7 +250,7 @@ impl RetainedPrivateTerminals {
         {
             return false;
         }
-        match crate::code::CodeStore::open_reading_in(&origin.data, origin.scope.clone()) {
+        match crate::code::CodeStore::open_in(&origin.data, origin.scope.clone()) {
             Ok(Some(code)) => code.summary(&key.session).map_or(true, |summary| summary.is_some()),
             _ => true,
         }

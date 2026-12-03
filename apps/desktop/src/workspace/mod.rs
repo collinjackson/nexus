@@ -2266,6 +2266,12 @@ impl Workspace {
             Some(runner) => runner.set_scope(scope.as_str()),
             None => self.try_run_code(window, cx),
         }
+        if self.runner.is_none()
+            && let Some(data) = crate::paths::data_dir()
+        {
+            cx.background_spawn(async move { crate::local_store::migrate(&data) })
+                .detach();
+        }
         match CodeStore::open(scope) {
             Ok(mut store) => {
                 if self.byo_entry()
@@ -2502,7 +2508,7 @@ impl Workspace {
             let mut opening_error = opening_error;
             let mut reopened = None;
             if let Some((scope, data)) = pending_reader {
-                match CodeStore::open_reading_in(&data, scope) {
+                match CodeStore::open_in(&data, scope) {
                     Ok(Some(mut store)) => {
                         if include_local {
                             store.include_local();
