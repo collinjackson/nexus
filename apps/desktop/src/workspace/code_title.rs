@@ -1,5 +1,6 @@
 //! An open Code session's top bar, as the Nexus app has it (`workbench/topbar.tsx`): its title (double-click to
-//! rename) with "Archived", "Snoozed" or "Settled" beside it, then its cost and context meter ([`code_meter`]), its
+//! rename) with "Archived", "Snoozed" or "Settled" beside it, and the phone that controlled it lately
+//! ([`super::controlled_from`]), then its cost and context meter ([`code_meter`]), its
 //! project and branch (the git panel's button, [`git_panel`]), where it runs, its pull requests ([`pull_chip`], or the
 //! form that opens one, [`pr_form`]), a cloud session's Cloud button ([`cloud_panel`]), "…" and the project commands' ▶
 //! ([`commands_menu`]). "…" is the row's menu with the open session's own actions added: Remove worktree,
@@ -180,7 +181,8 @@ impl Workspace {
                 super::sidebar::session_name_tag(name, px(super::sidebar::TITLE_NAME_MAX).into(), palette)
                     .debug_selector(move || selector)
             });
-        let tags = (name.is_some() || tag.is_some()).then(|| {
+        let controlled = self.controlled_from_line(id);
+        let tags = (name.is_some() || tag.is_some() || controlled.is_some()).then(|| {
             // One measured group, so the bar knows what the tags take (`title_fit.rs`).
             h_flex()
                 .relative()
@@ -196,6 +198,7 @@ impl Workspace {
                         .text_color(palette.faint)
                         .child(tag)
                 }))
+                .children(controlled.map(|line| super::controlled_from::controlled_from_tag(line, palette)))
         });
         h_flex()
             .relative()
@@ -229,9 +232,12 @@ impl Workspace {
             .children(session.map(|session| self.render_code_facts(session, palette, cx)))
     }
 
-    /// Whether the title has tags beside it: the session's name, or "Archived", "Snoozed" or "Settled".
+    /// Whether the title has tags beside it: the session's name, "Archived", "Snoozed" or "Settled", or the device
+    /// that controlled it lately.
     pub(super) fn title_has_tags(&self, session: &CodeSession) -> bool {
-        session.name.as_deref().is_some_and(|name| !name.is_empty()) || session_tag(session).is_some()
+        session.name.as_deref().is_some_and(|name| !name.is_empty())
+            || session_tag(session).is_some()
+            || self.controlled_from_line(&session.id).is_some()
     }
 
     /// Where the session works: its project, its branch, and where it runs when that isn't this computer.
