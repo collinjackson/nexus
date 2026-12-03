@@ -5,6 +5,7 @@
 import { recordClockOffset } from "./code-control-clock";
 import type { CodeCommand, CodeCommandCancel, CodeCommandChanged, CodeCommandClaim, CodeCommandEnvelope, CodeCommandResult, CodeControl, CodeControlLease } from "./code-control-types";
 import type { ComputerList, ComputerPresence, ComputerReplyEnvelope, ComputerRequest, ComputerRequestChanged, ComputerRequestClaim, ComputerRequestEnvelope, PhonePairingEnvelope, PhonePairingRequest } from "./computer-types";
+import type { DevicePresence, DevicePresenceBeat, DevicePresenceList } from "./device-presence";
 import type {
   App, AppList, AppClaim, AppDeleted, DeployAppRequest, SetAppCapRequest,
   AgentAdoption,
@@ -744,6 +745,11 @@ export function createCoreClient(options: CoreClientOptions) {
     recoverE2eDevice: (body: RecoverDeviceRequest) => call<E2eDevice>("POST", "/v1/devices/recover", body),
     approveE2eDevice: (id: string, body: ApproveDeviceRequest) => call<E2eDevice>("POST", `/v1/devices/${encodeURIComponent(id)}/approve`, body),
     revokeE2eDevice: (id: string, body: RevokeDeviceRequest) => call<E2eDevice>("POST", `/v1/devices/${encodeURIComponent(id)}/revoke`, body),
+    /** When each of your devices last said it is here. An older Gateway answers 404, one without the table 503. */
+    devicePresence: (signal?: AbortSignal) => call<DevicePresenceList>("GET", "/v1/devices/presence", undefined, undefined, signal),
+    /** This device says it is here, signed by its own key (`signDevicePresence`). */
+    publishDevicePresence: (deviceId: string, body: DevicePresenceBeat, signal?: AbortSignal) =>
+      call<DevicePresence>("PUT", `/v1/devices/${encodeURIComponent(deviceId)}/presence`, body, undefined, signal),
     /** The team key's newest epoch and `holder`'s copies of every epoch (ADR 0011, M5). */
     teamKey: (holder: string) => call<TeamKeyState>("GET", `/v1/orgs/team-key${search({ holder })}`),
     /** A team-visible thread's content key versions locked to the team key (M6). */
