@@ -142,42 +142,6 @@ impl Workspace {
                 .into_any_element(),
         )
     }
-
-    /// The line under the conversation while the lead waits on its sub-agents and subsessions: three dots, "Waiting
-    /// on 3 sub-agents, one needs you" and the time since the earliest live one started. None when [`crew_waits`] is
-    /// not.
-    pub(in crate::workspace) fn render_crew_waiting(
-        &self,
-        working: bool,
-        approval: bool,
-        palette: Palette,
-    ) -> Option<AnyElement> {
-        let crew = self.crew().filter(|crew| crew_waits(crew, working, approval))?;
-        let (agents, sessions) = model::live_split(crew);
-        if agents + sessions == 0 {
-            return None;
-        }
-        let dot = |at: fn(Div) -> Div| at(div().absolute().size(px(5.)).rounded_full().bg(palette.faint));
-        let dots = div()
-            .relative()
-            .flex_none()
-            .size(px(16.))
-            .child(dot(|d| d.top(px(1.)).left(px(5.5))))
-            .child(dot(|d| d.bottom(px(2.)).left(px(1.))))
-            .child(dot(|d| d.bottom(px(2.)).right(px(1.))));
-        let since = model::live_since(crew).map(|since| crew_fold::elapsed(crate::code::now_ms() - since));
-        Some(
-            h_flex()
-                .pt(px(4.))
-                .gap(px(8.))
-                .text_sm()
-                .text_color(palette.muted)
-                .child(dots)
-                .child(waiting_line(agents, sessions, crew.needs.len()))
-                .children(since.map(|since| div().text_color(palette.faint).child(format!("· {since}"))))
-                .into_any_element(),
-        )
-    }
 }
 
 #[cfg(test)]
