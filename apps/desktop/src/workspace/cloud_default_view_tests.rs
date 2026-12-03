@@ -168,6 +168,7 @@ fn the_default_flips_when_the_setup_is_checked(cx: &mut TestAppContext) {
     workspace.update_in(cx, |workspace, window, cx| {
         workspace
             .composer
+            .text
             .update(cx, |state, cx| state.set_value("Fix the login".to_string(), window, cx));
         workspace.sync_draft(window, cx);
     });
@@ -181,7 +182,7 @@ fn the_default_flips_when_the_setup_is_checked(cx: &mut TestAppContext) {
     workspace.update_in(cx, |workspace, window, cx| workspace.sync_draft(window, cx));
     workspace.read_with(cx, |workspace, cx| {
         assert_eq!(
-            workspace.composer.read(cx).value().to_string(),
+            workspace.composer.text.read(cx).value().to_string(),
             "Fix the login",
             "what was typed follows the session to the cloud"
         );
@@ -311,6 +312,7 @@ fn a_refused_start_comes_back_here_with_the_message(cx: &mut TestAppContext) {
     workspace.update_in(cx, |workspace, window, cx| {
         workspace
             .composer
+            .text
             .update(cx, |state, cx| state.set_value("Fix the login".to_string(), window, cx));
         let line = crate::cloud::project_start::refusal(&nexus_cloud::Error::Api {
             status: 409,
@@ -325,12 +327,13 @@ fn a_refused_start_comes_back_here_with_the_message(cx: &mut TestAppContext) {
         assert!(!workspace.cloud_ui.on, "this computer");
         assert_eq!(workspace.code_form.project.as_deref(), Some("f-web"), "the folder here");
         assert_eq!(
-            workspace.composer.read(cx).value().to_string(),
+            workspace.composer.text.read(cx).value().to_string(),
             "Fix the login",
             "the message is kept"
         );
         let note = workspace
-            .composer_note
+            .composer
+            .note
             .clone()
             .map(|note| note.to_string())
             .unwrap_or_default();
