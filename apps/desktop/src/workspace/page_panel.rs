@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use super::glass::FloatingGround;
 use super::page_canvas::{self, Ask, Kind, Message};
 use super::page_comment_anchors::Anchor;
+use super::page_comment_card::{CardEvent, CardOn, PageCommentCard};
 use super::page_comments::{self as comments_rail, PageCommentsRail, RailEvent};
 use super::page_loading::{self, PageLoading};
 use super::side_pane::Tool;
@@ -75,6 +76,8 @@ pub(super) struct PagePanel {
     comments_shown: bool,
     /// A doc's selected passage and the point under its end, for the Comment button over the page.
     selection: Option<(Anchor, (f32, f32))>,
+    /// The comment card open over the page (`page_comment_card.rs`).
+    card: Option<(Entity<PageCommentCard>, Subscription)>,
     _title: Option<Subscription>,
 }
 
@@ -231,6 +234,8 @@ impl Workspace {
             return;
         }
         panel.loading = None;
+        // A card is for the page on screen.
+        panel.card = None;
         self.kept_pages.retain(|kept| kept.key != key);
         self.kept_pages.push(KeptPage {
             key,
@@ -357,6 +362,7 @@ impl Workspace {
             comments,
             comments_shown: false,
             selection: None,
+            card: None,
             _title: Some(title),
         });
         self.note_session_page();
@@ -471,7 +477,7 @@ impl Workspace {
                     Some(
                         message @ (Message::Pin { .. }
                         | Message::PinCancel
-                        | Message::OpenThread(_)
+                        | Message::OpenThread(..)
                         | Message::Selection(_)),
                     ) => this.page_comment_message(message, window, cx),
                     Some(Message::Escape) | None => {}
@@ -664,6 +670,7 @@ impl Workspace {
             comments: None,
             comments_shown: false,
             selection: None,
+            card: None,
             _title: None,
         });
         self.find_page_item();
@@ -754,15 +761,38 @@ impl Workspace {
         let Some(rail) = panel.comments.as_ref().map(|(rail, _)| rail.clone()) else {
             return;
         };
+        // A click's point opens the card there, as Claude comments in place; a page that sends none (an older canvas,
+        // a key) opens the rail.
         match message {
-            Message::Pin { pin, name } => {
-                panel.comments_shown = true;
-                rail.update(cx, |rail, cx| rail.anchor_on(Anchor::Pin { pin, name }, window, cx));
+            Message::Pin { pin, name, point } => {
+                let anchor = Anchor::Pin { pin, name };
+                match point {
+                    Some(at) => {
+                        rail.update(cx, |rail, cx| rail.pick_anchor(anchor, cx));
+                        self.open_comment_card(CardOn::Draft, at, window, cx);
+                    }
+                    None => {
+                        panel.comments_shown = true;
+                        rail.update(cx, |rail, cx| rail.anchor_on(anchor, window, cx));
+                    }
+                }
             }
-            Message::PinCancel => rail.update(cx, |rail, cx| rail.drop_pin(cx)),
-            Message::OpenThread(id) => {
-                panel.comments_shown = true;
-                rail.update(cx, |rail, cx| rail.open_thread(id, cx));
+            Message::PinCancel => {
+                rail.update(cx, |rail, cx| rail.drop_pin(cx));
+                if panel
+                    .card
+                    .as_ref()
+                    .is_some_and(|(card, _)| *card.read(cx).on() == CardOn::Draft)
+                {
+                    panel.card = None;
+                }
+            }
+            Message::OpenThread(id, point) => {
+                rail.update(cx, |rail, cx| rail.open_thread(id.clone(), cx));
+                match point {
+                    Some(at) => self.open_comment_card(CardOn::Thread(id), at, window, cx),
+                    None => panel.comments_shown = true,
+                }
             }
             Message::Selection(selection) => panel.selection = selection,
             _ => return,
@@ -770,16 +800,35 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The person clicked Comment over a doc's selection: the rail's field takes the passage.
+    /// Open the comment card on `on`, at `at` in the page's pixels, in place of one already open.
+    fn open_comment_card(&mut self, on: CardOn, at: (f32, f32), window: &mut Window, cx: &mut Context<Self>) {
+        let Some(panel) = &mut self.page else { return };
+        let Some((rail, _)) = &panel.comments else { return };
+        let rail = rail.clone();
+        let card = cx.new(|cx| PageCommentCard::new(rail, on, at, window, cx));
+        let closed = cx.subscribe(&card, |this, card, event: &CardEvent, cx| match event {
+            CardEvent::Close => {
+                if let Some(panel) = &mut this.page
+                    && panel.card.as_ref().is_some_and(|(shown, _)| *shown == card)
+                {
+                    panel.card = None;
+                    cx.notify();
+                }
+            }
+        });
+        panel.card = Some((card, closed));
+        cx.notify();
+    }
+
+    /// The person clicked Comment over a doc's selection: the card opens under it on the passage.
     fn comment_on_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(panel) = &mut self.page else { return };
         let rail = panel.comments.as_ref().map(|(rail, _)| rail.clone());
-        let (Some((anchor, _)), Some(rail)) = (panel.selection.take(), rail) else {
+        let (Some((anchor, (x, y))), Some(rail)) = (panel.selection.take(), rail) else {
             return;
         };
-        panel.comments_shown = true;
-        rail.update(cx, |rail, cx| rail.anchor_on(anchor, window, cx));
-        cx.notify();
+        rail.update(cx, |rail, cx| rail.pick_anchor(anchor, cx));
+        self.open_comment_card(CardOn::Draft, (x, y), window, cx);
     }
 
     /// Show the open page's comments, or hide them.
@@ -1120,6 +1169,20 @@ impl Workspace {
                                 .on_click(cx.listener(|this, _, window, cx| this.comment_on_selection(window, cx))),
                         )
                 });
+                // Beside the click that opened it, kept inside the window.
+                let card = panel.card.as_ref().filter(|_| commentable).map(|(card, _)| {
+                    let (x, y) = card.read(cx).at();
+                    div().absolute().top_0().left_0().child(
+                        deferred(
+                            anchored()
+                                .position_mode(AnchoredPositionMode::Local)
+                                .position(point(px(x + 14.), px(y - 10.)))
+                                .snap_to_window_with_margin(px(8.))
+                                .child(card.clone()),
+                        )
+                        .with_priority(1),
+                    )
+                });
                 div()
                     .relative()
                     .flex_1()
@@ -1129,6 +1192,7 @@ impl Workspace {
                     .child(view.clone())
                     .children(over)
                     .children(comment)
+                    .children(card)
                     .into_any_element()
             }
             Content::Pending => div()
@@ -1259,3 +1323,7 @@ mod retry_tests;
 #[cfg(test)]
 #[path = "page_comments_e2e_tests.rs"]
 mod comments_e2e_tests;
+
+#[cfg(test)]
+#[path = "page_comment_card_e2e_tests.rs"]
+mod card_e2e_tests;
