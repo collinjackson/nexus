@@ -1310,8 +1310,6 @@ impl Workspace {
                         .child(project.name.clone())
                         .into_any_element()
                 })
-                // The project's cloud status chip (`projects_mode.rs`): its slot, greyed while projects are off.
-                .children(projects_mode::status_slot(self.project_cloud(cx), &project.id, palette))
                 // Status and count keep their place in the row while the actions make room on their right.
                 .when_some(hidden_state, |row, state| {
                     row.child(status_mark(&format!("project-{}", project.id), state, palette))
