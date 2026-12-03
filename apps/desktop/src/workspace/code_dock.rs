@@ -199,6 +199,11 @@ pub(super) struct Dock {
 }
 
 impl Dock {
+    /// The queued message being rewritten, if one is.
+    pub(super) fn rewriting(&self) -> Option<i64> {
+        self.editing.as_ref().map(|hold| hold.seq())
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Dock {
         let reason =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr("Tell the agent what to do instead (optional)")));
@@ -742,7 +747,7 @@ impl Workspace {
     }
 
     /// Marks queued message `seq` as being sent now or taken back. False when a request for it is already on its way.
-    fn begin_queue_action(&mut self, seq: i64) -> bool {
+    pub(super) fn begin_queue_action(&mut self, seq: i64) -> bool {
         self.dock_mut().is_some_and(|dock| dock.acting.insert(seq))
     }
 
@@ -821,7 +826,7 @@ impl Workspace {
             return;
         };
         runs.approve(thread, request, decision, message, suggestion, answers);
-        self.composer_note = None;
+        self.composer.note = None;
         if let Some(dock) = self.dock_mut() {
             dock.menu = None;
         }
@@ -868,7 +873,7 @@ impl Workspace {
             mode,
             super::code_title::code_meter::permissions(agent, mode),
         );
-        self.composer_note = None;
+        self.composer.note = None;
         cx.notify();
     }
 
@@ -1185,7 +1190,7 @@ impl Workspace {
         if !crate::canon_preview::shift_tab_modes() {
             return false;
         }
-        let composer = self.composer.read(cx);
+        let composer = self.composer.text.read(cx);
         if composer.cursor() != 0 || !composer.selected_range().is_empty() {
             return false;
         }
@@ -1687,7 +1692,7 @@ impl Workspace {
                                 "code-effort-chip",
                                 effort_label.clone(),
                                 open == Some(Menu::Effort),
-                                self.composer_layout.control_icons,
+                                self.composer.layout.control_icons,
                                 Lucide::Brain,
                                 palette,
                             )
@@ -1730,7 +1735,7 @@ impl Workspace {
                             session.agent,
                             shown.mode,
                             open == Some(Menu::Mode),
-                            self.composer_layout.control_icons,
+                            self.composer.layout.control_icons,
                             shown.waiting_mode,
                             palette,
                         )
@@ -2240,7 +2245,7 @@ impl Workspace {
         if let Some(line) = self.render_card_limit(palette, cx) {
             return line;
         }
-        match &self.composer_note {
+        match &self.composer.note {
             Some(note) => div()
                 .text_size(px(13.))
                 .text_color(palette.destructive)
