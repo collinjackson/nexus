@@ -746,8 +746,6 @@ pub struct Workspace {
     link_note: Option<place_links::LinkNote>,
     /// The prompt stash's menu (`stash.rs`).
     stash_menu: stash::StashMenu,
-    /// Which device controlled the open session lately (`controlled_from.rs`).
-    controlled_from: controlled_from::ControlledFromState,
     /// The plans on this computer, as the usage line under the New session composer reads them, and when.
     plan_usage: Option<(
         std::time::Instant,
@@ -1302,7 +1300,6 @@ impl Workspace {
             last_place_waiting: None,
             link_note: None,
             stash_menu: Default::default(),
-            controlled_from: Default::default(),
             sign_in_form: Some(sign_in::SignInForm::new(&sign_in_url, window, cx)),
             plan_usage: None,
             plan_waiting: Vec::new(),

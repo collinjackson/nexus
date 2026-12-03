@@ -1,7 +1,8 @@
 //! Which device controls the open session: "Controlled from iPhone · 2 min ago" beside its title, while this computer
 //! ran a command from another of the person's devices there in the last ten minutes (`Workbench::controlled_from`).
 //! The workbench records each verified sender; this asks it when the session changes, and again while the line shows,
-//! so its time moves and it goes once it is old.
+//! so its time moves and it goes once it is old. The top bar asks and draws it (`code_title.rs`); the window keeps it
+//! with its other Code session state (`code_session.rs`).
 
 use std::time::{Duration, Instant};
 
@@ -11,7 +12,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use nexus_workbench::session_sync::control::ControlledFrom;
 
-use super::{View, Workspace, glyph};
+use super::runs::Runs;
+use super::{Workspace, glyph};
 use crate::palette::Palette;
 
 /// How long an answer stands before the open session asks again, unless the session changed first.
@@ -54,50 +56,36 @@ impl ControlledFromState {
             None
         }
     }
-}
 
-impl Workspace {
-    /// Asks this computer's workbench who controlled the open session, when it changed or the last answer is old. A
-    /// server's or the cloud's session answers its own phones: none is asked.
-    pub(super) fn probe_controlled_from(&mut self, cx: &mut Context<Self>) {
-        let View::Code(view) = &self.view else {
-            return;
-        };
-        let Some(session) = self.session_by_id(&view.id).filter(|session| session.machine.is_none()) else {
-            return;
-        };
-        let (id, updated) = (session.id.clone(), session.updated_at);
-        match self.controlled_from.wait(&id, updated) {
-            None => return,
+    /// Whether session `id` at `updated` is asked about now: when it changed or the last answer is old. A change a
+    /// moment after the last ask draws again once the gap passed, so that change is asked about too.
+    pub(super) fn due(&mut self, id: &str, updated: i64, cx: &mut Context<Workspace>) -> bool {
+        match self.wait(id, updated) {
+            None => false,
             Some(wait) if !wait.is_zero() => {
-                // Asked a moment ago: draw again once the gap passed, so this change is asked about too.
-                if self.controlled_from.later.is_none() {
-                    self.controlled_from.later = Some(cx.spawn(async move |this, cx| {
+                if self.later.is_none() {
+                    self.later = Some(cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(wait).await;
                         let _ = this.update(cx, |this, cx| {
-                            this.controlled_from.later = None;
+                            state(this).later = None;
                             cx.notify();
                         });
                     }));
                 }
-                return;
+                false
             }
-            Some(_) => {}
+            Some(_) => true,
         }
-        let Some(runs) = self.runs(&id) else {
-            return;
-        };
-        if self
-            .controlled_from
-            .asked
-            .as_ref()
-            .is_some_and(|(asked, _, _)| *asked != id)
-        {
-            self.controlled_from.answer = None;
+    }
+
+    /// Asks this computer's workbench, through `runs`, who controlled session `id` at `updated`.
+    pub(super) fn ask(&mut self, id: String, updated: i64, runs: Runs, cx: &mut Context<Workspace>) {
+        if self.asked.as_ref().is_some_and(|(asked, _, _)| *asked != id) {
+            self.answer = None;
         }
-        self.controlled_from.asked = Some((id.clone(), updated, Instant::now()));
+        self.asked = Some((id.clone(), updated, Instant::now()));
         let answer = runs.call("wb_control_recent", serde_json::json!({ "threadId": id }));
-        self.controlled_from._ask = Some(cx.spawn(async move |this, cx| {
+        self._ask = Some(cx.spawn(async move |this, cx| {
             let answer: Option<ControlledFrom> = answer
                 .await
                 .ok()
@@ -106,7 +94,7 @@ impl Workspace {
                 .flatten();
             let shown = answer.is_some();
             let _ = this.update(cx, |this, cx| {
-                let current = &mut this.controlled_from;
+                let current = state(this);
                 if current.asked.as_ref().is_some_and(|(asked, _, _)| *asked == id) && current.answer != answer {
                     current.answer = answer;
                     cx.notify();
@@ -119,11 +107,11 @@ impl Workspace {
             }
         }));
     }
+}
 
-    /// "Controlled from iPhone · 2 min ago" for session `id`, while that is recent.
-    pub(super) fn controlled_from_line(&self, id: &str) -> Option<String> {
-        self.controlled_from.line(id, crate::code::now_ms())
-    }
+/// Where the window keeps this state: with the other Code session state (`code_session.rs`).
+fn state(workspace: &mut Workspace) -> &mut ControlledFromState {
+    &mut workspace.code_state.controlled_from
 }
 
 /// The quiet tag beside the title: a phone's icon and the line.

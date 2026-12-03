@@ -86,6 +86,29 @@ impl Workspace {
             .find(|session| session.id == id)
     }
 
+    /// Asks this computer's workbench who controlled the open session, when it changed or the last answer is old
+    /// (`controlled_from.rs`). A server's or the cloud's session answers its own phones: none is asked.
+    pub(super) fn probe_controlled_from(&mut self, cx: &mut Context<Self>) {
+        let View::Code(view) = &self.view else {
+            return;
+        };
+        let Some(session) = self.session_by_id(&view.id).filter(|session| session.machine.is_none()) else {
+            return;
+        };
+        let (id, updated) = (session.id.clone(), session.updated_at);
+        if !self.code_state.controlled_from.due(&id, updated, cx) {
+            return;
+        }
+        if let Some(runs) = self.runs(&id) {
+            self.code_state.controlled_from.ask(id, updated, runs, cx);
+        }
+    }
+
+    /// "Controlled from iPhone · 2 min ago" for session `id`, while that is recent.
+    fn controlled_from_line(&self, id: &str) -> Option<String> {
+        self.code_state.controlled_from.line(id, code::now_ms())
+    }
+
     pub(super) fn render_code_title(&self, id: &str, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let session = self.session_by_id(id);
         let renaming = self
