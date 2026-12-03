@@ -114,6 +114,24 @@ fn the_fade_counts_from_the_open_time_and_ends_solid() {
     assert_eq!(dialog_reveal(opened, opened + Duration::from_secs(60)), 1.);
 }
 
+#[test]
+fn the_dialog_reads_github_again_unless_it_has_a_list() {
+    use super::new_project::read_github_again;
+    assert!(read_github_again::<Vec<u8>, String>(&None), "nothing read yet");
+    assert!(
+        read_github_again::<Vec<u8>, String>(&Some(Err(crate::cloud::GITHUB_NOT_CONNECTED.into()))),
+        "a cached \"not connected\" is read again: GitHub may be connected since"
+    );
+    assert!(
+        read_github_again::<Vec<u8>, String>(&Some(Err("timed out".into()))),
+        "a failure is read again"
+    );
+    assert!(
+        !read_github_again::<Vec<u8>, String>(&Some(Ok(vec![]))),
+        "a list in hand is kept"
+    );
+}
+
 /// One mouse-wheel notch (three lines down) at `at`, played out: the wheel glides over the next frames.
 fn notch(cx: &mut VisualTestContext, at: gpui_kit::Point<gpui_kit::Pixels>) {
     use gpui_kit::{Modifiers, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, point};
@@ -287,7 +305,7 @@ fn the_dialog_opens_solid_and_centred_in_the_window(cx: &mut TestAppContext) {
     let (above, below) = (panel.top(), window.height - panel.bottom());
     assert!(
         (above - below).abs() <= gpui_kit::px(1.),
-        "centred: {above:?} above, {below:?} below"
+        "the dialog sits more than 1px off centre"
     );
 }
 

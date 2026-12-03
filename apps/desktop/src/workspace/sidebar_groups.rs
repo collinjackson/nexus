@@ -817,7 +817,7 @@ impl Workspace {
                 palette.icon,
             ))
             .child(div().flex_1().min_w(px(0.)).truncate().child(project.name.clone()))
-            // The cloud status slot (`projects_mode.rs`), greyed while projects are off, as on a Code project.
+            // The cloud status chip (`projects_mode.rs`), nothing while projects are off, as on a Code project.
             .children(super::projects_mode::status_slot(
                 self.project_link(&project.id, cx),
                 palette,

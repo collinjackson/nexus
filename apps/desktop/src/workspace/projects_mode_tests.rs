@@ -3,7 +3,7 @@
 mod test_backend;
 
 use super::super::{Auth, Workspace, machine_source::MachineSource};
-use super::{Cloud, cloud_default_row, cloud_parts, status_slot};
+use super::{Cloud, cloud_default_row, cloud_parts};
 use crate::gateway::Account;
 use crate::models::projects_mode::{Mode, PROBE_DEADLINE};
 use futures::channel::mpsc;
@@ -214,7 +214,7 @@ fn every_part_builds_in_both_modes(cx: &mut TestAppContext) {
     read(&workspace, account("parts", "p1"), cx);
     let palette =
         crate::palette::Palette::for_choice(crate::palette::ThemeChoice::Dark, gpui_kit::WindowAppearance::Dark);
-    let build = |workspace: &Entity<Workspace>, row: &str, cx: &mut TestAppContext| {
+    let build = |workspace: &Entity<Workspace>, row: &str, chip: bool, cx: &mut TestAppContext| {
         workspace.update(cx, |workspace, cx| {
             assert!(cloud_parts(workspace.project_link(row, cx), palette).is_some());
             // In Gateway mode the row shows inside a Gateway project (`cloud_default.rs`).
@@ -224,11 +224,12 @@ fn every_part_builds_in_both_modes(cx: &mut TestAppContext) {
                 pick: std::rc::Rc::new(|_, _| {}),
             };
             assert!(cloud_default_row(workspace.project_cloud(cx), Some(default), palette).is_some());
-            assert!(status_slot(workspace.project_link(row, cx), palette).is_some());
+            assert_eq!(status_slot(workspace.project_link(row, cx), palette).is_some(), chip);
         });
     };
     assert_eq!(mode(&workspace, cx), Mode::Local);
-    build(&workspace, "p", cx);
+    // Local mode draws no chip (#364): no greyed cloud, no tooltip.
+    build(&workspace, "p", false, cx);
     answer(
         &backend,
         Ok(json!({"data": [{"id": "p", "name": "P", "role": "admin"}]})),
@@ -247,7 +248,7 @@ fn every_part_builds_in_both_modes(cx: &mut TestAppContext) {
             )
         })
     });
-    build(&workspace, "gw:p", cx);
+    build(&workspace, "gw:p", true, cx);
     // A folder in no Gateway project has nothing to open in Gateway mode.
     workspace.update(cx, |workspace, cx| assert!(workspace.project_link("p", cx).is_none()));
 }
