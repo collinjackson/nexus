@@ -1830,6 +1830,13 @@ impl Workspace {
                 )
                 .on_click(cx.listener(|this, _, window, cx| this.pick_cloud(window, cx))),
             )
+            // A project's own choice (`projects_mode.rs`): greyed while projects are off. Cloud above still runs a
+            // repository in the cloud in both modes.
+            .children(
+                (!plain)
+                    .then(|| super::projects_mode::cloud_default_row(self.project_cloud(cx), palette))
+                    .flatten(),
+            )
             .children(servers)
             .child(div().h(px(8.)))
             .child(

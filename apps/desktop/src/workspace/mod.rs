@@ -49,6 +49,7 @@ mod missing_dialog;
 mod permission_queue;
 mod project_dialog;
 mod project_drag;
+mod projects_mode;
 mod setup_fix;
 mod share_ui;
 mod warm_chat;
@@ -830,6 +831,7 @@ impl Workspace {
         });
         let model_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models"));
         let library_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search titles and people"));
+        let projects_mode = cx.new(|_| crate::models::projects_mode::ProjectsMode::default());
         let mut subscriptions = vec![
             // Enter sends; Shift+Enter is a new line.
             cx.subscribe_in(
@@ -901,6 +903,8 @@ impl Workspace {
                 apply_kit_theme(Palette::is_dark(this.theme, window.appearance()), window, cx);
                 cx.notify();
             }),
+            // Projects on or off (`models/projects_mode.rs`): its parts redraw with the mode.
+            cx.observe(&projects_mode, |_, _, cx| cx.notify()),
         ];
         // A window that opens without the focus starts with a still caret.
         crate::motion::caret_follows_focus(window, cx);
@@ -1129,7 +1133,7 @@ impl Workspace {
             #[cfg(test)]
             account_view_fixture: false,
             view: View::Chat,
-            org_scope: org_scope::OrgScope::default(),
+            org_scope: org_scope::OrgScope::new(projects_mode),
             terminal_identity: None,
             inbox: 0,
             agent: agent_configured(),
@@ -1578,6 +1582,8 @@ impl Workspace {
                 self.open_code_store(&account.org.clone(), window, cx);
                 let before = self.org_scope.account.as_ref().map(|account| account.org.clone());
                 self.account_read(before.as_deref(), &account.org);
+                // Projects on or off for this organization: its saved mode now, the probe's answer later.
+                self.projects_account_read(&account, cx);
                 // A chat of the organization left behind is not this one's: sent in, it would go to the old session.
                 // The window lands as an idle one does (`last_place::landing`).
                 if self.org_scope.had_account
@@ -2088,6 +2094,7 @@ impl Workspace {
         self.clear_navigation();
         self.settings.shell.positions.clear();
         self.leave_org(cx);
+        self.org_scope.projects_mode.update(cx, |mode, _| mode.forget());
         self.diff_comments.clear();
         self.replies.clear();
         self.forget_assistant();

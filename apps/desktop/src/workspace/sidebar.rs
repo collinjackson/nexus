@@ -18,6 +18,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::code_dock::menu_box;
+use super::projects_mode;
 use super::{SettingsSection, ThemeChoice, View, Workspace, glyph, initials};
 use crate::code::{self, Status};
 use crate::i18n::tr;
@@ -1180,6 +1181,8 @@ impl Workspace {
                 )
                 .child(self.project_place_icon(&places, folded, palette))
                 .child(div().flex_1().min_w(px(0.)).truncate().child(project.name.clone()))
+                // The project's cloud status chip (`projects_mode.rs`): its slot, greyed while projects are off.
+                .children(projects_mode::status_slot(self.project_cloud(cx), &project.id, palette))
                 // Status and count keep their place in the row while the actions make room on their right.
                 .when_some(hidden_state, |row, state| {
                     row.child(status_mark(&format!("project-{}", project.id), state, palette))
@@ -1407,7 +1410,7 @@ impl Workspace {
         }
     }
 
-    /// The actions for a Code project.
+    /// The actions for a Code project. Under them, the project's cloud parts (`projects_mode.rs`).
     fn render_project_actions(
         &self,
         project: &code::CodeProject,
@@ -1465,6 +1468,7 @@ impl Workspace {
                 })
                 .children(trust)
                 .children(memory)
+                .children(projects_mode::cloud_parts(self.project_cloud(cx), palette))
         };
         div().absolute().right_0().top(px(ROW)).child(
             deferred(
@@ -1474,8 +1478,9 @@ impl Workspace {
                     .snap_to_window_with_margin(px(8.))
                     .child(
                         // Reserve the tallest page's height for window snapping (the Memory choices, each with its
-                        // line). Late reads must leave Archive in place.
-                        div().h(px(8. * MENU_ROW_HEIGHT + 12.)).child(menu),
+                        // line). Late reads must leave Archive in place. A minimum, so the cloud parts under the
+                        // actions still count toward the height.
+                        div().min_h(px(8. * MENU_ROW_HEIGHT + 12.)).child(menu),
                     ),
             )
             .with_priority(1),
@@ -2225,11 +2230,26 @@ fn icon_button(id: &'static str, icon: Lucide, palette: Palette) -> Stateful<Div
 
 const MENU_ROW_HEIGHT: f32 = 30.;
 
-fn menu_row(id: &'static str, icon: Lucide, label: impl Into<SharedString>, palette: Palette) -> Stateful<Div> {
-    let label: SharedString = label.into();
-    menu_row_with_icon_color(id, icon, label, palette.icon)
+pub(super) fn menu_row(
+    id: &'static str,
+    icon: Lucide,
+    label: impl Into<SharedString>,
+    palette: Palette,
+) -> Stateful<Div> {
+    menu_row_still(id, icon, label, palette)
         .cursor_pointer()
         .hover(|style| menu_item_hover(style, palette))
+}
+
+/// [`menu_row`] with no pointer and no hover, for a row that is drawn but unavailable.
+pub(super) fn menu_row_still(
+    id: &'static str,
+    icon: Lucide,
+    label: impl Into<SharedString>,
+    palette: Palette,
+) -> Stateful<Div> {
+    let label: SharedString = label.into();
+    menu_row_with_icon_color(id, icon, label, palette.icon)
 }
 
 pub(super) fn menu_row_with_icon_color(

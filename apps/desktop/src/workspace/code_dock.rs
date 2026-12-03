@@ -2877,6 +2877,19 @@ pub(crate) fn menu_row(
     picked: bool,
     palette: Palette,
 ) -> Stateful<Div> {
+    menu_row_still(id, label, hint, picked, palette)
+        .cursor_pointer()
+        .hover(|style| menu_item_hover(style, palette))
+}
+
+/// [`menu_row`] with no pointer and no hover, for a row that is drawn but unavailable.
+pub(crate) fn menu_row_still(
+    id: impl Into<ElementId>,
+    label: SharedString,
+    hint: Option<SharedString>,
+    picked: bool,
+    palette: Palette,
+) -> Stateful<Div> {
     h_flex()
         .id(id)
         .w_full()
@@ -2885,8 +2898,6 @@ pub(crate) fn menu_row(
         .py(px(6.))
         .gap(px(8.))
         .rounded(px(8.))
-        .cursor_pointer()
-        .hover(|style| menu_item_hover(style, palette))
         .child(
             v_flex()
                 .flex_1()

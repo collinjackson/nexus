@@ -62,6 +62,7 @@ pub mod notifications;
 pub mod org_teams;
 pub mod page_comments;
 pub mod policies;
+pub mod projects;
 pub mod providers;
 pub mod qr;
 pub mod runner;

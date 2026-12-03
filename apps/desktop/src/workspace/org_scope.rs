@@ -9,13 +9,15 @@
 //! Code access read names its credential (`CodeEvent::Access`).
 
 use super::overlay::OverlaySlot;
+use super::projects_mode::Cloud;
 use super::{View, Workspace, inbox_view, team_presence};
 use crate::gateway::Account;
-use gpui_kit::Context;
+use crate::models::projects_mode::{self, ProjectsMode};
+use gpui_kit::{App, Context, Entity};
 
-/// What a window holds for the organization it shows: who is signed in there, who pays and what was spent, and the
-/// team. `leave_org` forgets all of it except `had_account`.
-#[derive(Default)]
+/// What a window holds for the organization it shows: who is signed in there, who pays and what was spent, the team,
+/// and whether its Gateway has projects on. `leave_org` forgets all of it except `had_account` and `projects_mode`,
+/// which keys its own state by account and organization and reads again on the next account.
 pub(super) struct OrgScope {
     /// Who is signed in and in which organization (`GET /v1/tenants/me`).
     pub(super) account: Option<Account>,
@@ -27,6 +29,22 @@ pub(super) struct OrgScope {
     pub(super) spend: Option<serde_json::Value>,
     /// `GET /v1/people/me/budget` as last read: an owner's or admin's own month, for the sidebar's budget card.
     pub(super) own_budget: Option<serde_json::Value>,
+    /// Whether the organization's Gateway has projects on: its own model (`models/projects_mode.rs`).
+    pub(super) projects_mode: Entity<ProjectsMode>,
+}
+
+impl OrgScope {
+    /// No organization yet. The projects mode is the window's own model, made before the window subscribes to it.
+    pub(super) fn new(projects_mode: Entity<ProjectsMode>) -> Self {
+        Self {
+            account: None,
+            had_account: false,
+            team_presence: Default::default(),
+            spend: None,
+            own_budget: None,
+            projects_mode,
+        }
+    }
 }
 
 impl Workspace {
@@ -118,5 +136,23 @@ impl Workspace {
             // Library reads again on every account (its audience labels name the organization).
             _ => {}
         }
+    }
+
+    /// The account was read: projects on or off for its organization (`models/projects_mode.rs`). Another account or
+    /// organization draws its saved mode at once, then probes once.
+    pub(super) fn projects_account_read(&mut self, account: &Account, cx: &mut Context<Self>) {
+        let scope = projects_mode::scope(self.gateway.url(), account);
+        let gateway = self.account_gateway();
+        self.org_scope.projects_mode.update(cx, |mode, cx| {
+            mode.account_read(scope, || gateway.map(|gateway| gateway.projects_probe()), cx)
+        });
+    }
+
+    /// How the project cloud parts are drawn (`projects_mode.rs`); `None` with no account.
+    pub(super) fn project_cloud(&self, cx: &App) -> Option<Cloud> {
+        Cloud::of(
+            self.org_scope.account.as_ref(),
+            self.org_scope.projects_mode.read(cx).mode(),
+        )
     }
 }

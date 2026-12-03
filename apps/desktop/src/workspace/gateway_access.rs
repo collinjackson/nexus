@@ -186,6 +186,12 @@ impl AccountGateway {
             })
     }
 
+    pub(crate) fn projects_probe(&self) -> DetailedRequest {
+        self.dispatch(|gate| gate.projects_probe()).unwrap_or_else(|| {
+            Box::pin(async { Err(nexus_client::error::Transport::Other(ACCOUNT_CHANGED.into()).into()) })
+        })
+    }
+
     pub(crate) fn query(&self, path: String) -> Query {
         self.dispatch(|gate| gate.query(path))
             .unwrap_or_else(|| account_changed().into())
