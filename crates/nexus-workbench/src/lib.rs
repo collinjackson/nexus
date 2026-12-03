@@ -159,7 +159,7 @@ pub mod work_folds;
 use crate::session_scope::SessionScope;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::future::BoxFuture;
@@ -1085,8 +1085,7 @@ struct Inner {
     /// Reads that must not wait for the store's lock (the log replayed on open, scope checks on every event).
     reader: Reader,
     host: Arc<dyn Host>,
-    /// The API's machine supplies installed models to linked-session tools.
-    machine: OnceLock<Arc<dyn api::Machine>>,
+    agent_models: Option<Arc<agent_models::Cache>>,
     config: Mutex<Config>,
     live: Mutex<HashMap<String, Arc<Live>>>,
     /// Set under `live` before an update installs; agent launch checks it under the same lock.
@@ -1801,7 +1800,16 @@ fn conversation_block(mut lines: Vec<String>) -> String {
 impl Workbench {
     /// Opens the workbench over `store`. Sessions that were busy when the app last stopped are marked interrupted.
     pub fn new(store: Store, host: Arc<dyn Host>, config: Config) -> Result<Workbench> {
-        let workbench = Self::open(store, host, config, true)?;
+        Self::new_with_catalog(store, host, config, None)
+    }
+
+    fn new_with_catalog(
+        store: Store,
+        host: Arc<dyn Host>,
+        config: Config,
+        agent_models: Option<Arc<agent_models::Cache>>,
+    ) -> Result<Workbench> {
+        let workbench = Self::open(store, host, config, true, agent_models)?;
         workbench.recover()?;
         Ok(workbench)
     }
@@ -1810,10 +1818,16 @@ impl Workbench {
     /// (`nexus devices phone`). It recovers nothing, so the owner's running sessions and commands stay as they are. It
     /// starts no agent.
     pub fn attach(store: Store, host: Arc<dyn Host>, config: Config) -> Result<Workbench> {
-        Self::open(store, host, config, false)
+        Self::open(store, host, config, false, None)
     }
 
-    fn open(store: Store, host: Arc<dyn Host>, config: Config, owner: bool) -> Result<Workbench> {
+    fn open(
+        store: Store,
+        host: Arc<dyn Host>,
+        config: Config,
+        owner: bool,
+        agent_models: Option<Arc<agent_models::Cache>>,
+    ) -> Result<Workbench> {
         let reader = store.reader();
         let store = Arc::new(Mutex::new(store));
         let terminals = if owner {
@@ -1836,7 +1850,7 @@ impl Workbench {
                 reader,
                 store,
                 host,
-                machine: OnceLock::new(),
+                agent_models,
                 config: Mutex::new(config),
                 live: Mutex::new(HashMap::new()),
                 update_restart: std::sync::atomic::AtomicBool::new(false),
