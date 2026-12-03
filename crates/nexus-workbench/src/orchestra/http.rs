@@ -419,7 +419,11 @@ async fn answer(checked: Checked) -> Response<Body> {
         }
         "ping" => json_response(&rpc_result(&id, json!({}))),
         "tools/list" => {
-            let mut listed = if grant.toolsets.crew { tools::list() } else { Vec::new() };
+            let mut listed = if grant.toolsets.crew {
+                tools::list(workbench.config().subsession_agents)
+            } else {
+                Vec::new()
+            };
             if grant.toolsets.report {
                 listed.push(tools::report_definition());
             }
