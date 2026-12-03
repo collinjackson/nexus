@@ -16,6 +16,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::cloud_default::InProject;
 use super::code_dock::text_button;
 use super::code_view::{ASLEEP_UNREAD, CodeView};
 use super::new_code::LaunchMenu;
@@ -45,6 +46,10 @@ pub(super) struct CloudUi {
     pub missing: Option<CloudRepo>,
     /// The server `missing` was picked for; None for this computer.
     pub missing_on: Option<String>,
+    /// The Gateway project New session is in, for its cloud default (`cloud_default.rs`). Gateway mode only.
+    pub project: Option<super::cloud_default::InProject>,
+    /// The person picked where this new session runs: the project's default no longer moves it.
+    pub run_picked: bool,
     pub(super) repos: Option<Result<Vec<CloudRepo>, SharedString>>,
     search: Entity<InputState>,
     pub query: String,
@@ -142,6 +147,8 @@ impl CloudUi {
             repo: None,
             missing: None,
             missing_on: None,
+            project: None,
+            run_picked: false,
             repos: None,
             search,
             query: String::new(),
@@ -585,12 +592,17 @@ impl Workspace {
             text: prompt,
             attachments,
         };
+        // In a Cloud ready Gateway project, Gateway starts it with all the project's repositories.
+        let project = self
+            .project_start(cx)
+            .map(|project| crate::cloud::project_start::ProjectRun::new(project.id, project.name));
         let start = CloudStart {
             request_id: uuid::Uuid::new_v4().to_string(),
             repo,
             new: new.clone(),
             waiting: Waiting::default(),
             cloning: Default::default(),
+            project,
         };
         self.begin_launch_motion(cx);
         let launch_motion = self.launch_motion.clone();
@@ -691,6 +703,144 @@ impl Workspace {
             .edit(cx, |composer, _| composer.empty = text.trim().is_empty());
     }
 
+    /// New session opened in Gateway project `project`: its setup status is read again, and the session runs where
+    /// the project's default says until the person picks (`cloud_default.rs`).
+    pub(super) fn enter_project(&mut self, project: Option<InProject>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(project) = &project {
+            let id = project.id.clone();
+            self.org_scope
+                .projects_mode
+                .update(cx, |mode, cx| mode.read_status(&id, cx));
+        }
+        self.cloud_ui.enter_project(project);
+        self.follow_cloud_default(window, cx);
+    }
+
+    /// The project's default, while New session is open in it and the person has not picked where it runs. Called
+    /// on entering the project and whenever the projects model changes (a status read, offline).
+    pub(super) fn follow_cloud_default(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.view, View::NewCode) || self.code_form.starting.is_some() {
+            return;
+        }
+        let mode = self.org_scope.projects_mode.read(cx);
+        let Some((project, cloud)) = self.cloud_ui.default_move(mode, &self.groups.groups) else {
+            return;
+        };
+        // What the person typed meanwhile follows the session: drafts are kept per place.
+        self.carry_draft(
+            |this, window, cx| {
+                if cloud {
+                    let here = this
+                        .code_form
+                        .project
+                        .as_deref()
+                        .and_then(|id| this.projects.iter().find(|folder| folder.id == id))
+                        .and_then(super::repo_groups::cloud_repo_of);
+                    this.cloud_ui.follow_to_cloud(&project, here);
+                    this.code_form.plain = false;
+                    this.load_cloud_account(window, cx);
+                } else {
+                    this.leave_cloud(cx);
+                }
+            },
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// The Gateway project the new session starts from, when it does (`CloudUi::project_start`).
+    pub(super) fn project_start(&self, cx: &App) -> Option<InProject> {
+        let mode = self.org_scope.projects_mode.read(cx);
+        self.cloud_ui.project_start(mode, &self.groups.groups)
+    }
+
+    /// The machine chip while the session follows the project's cloud default (`CloudUi::default_chip`).
+    pub(super) fn default_chip(&self, cx: &App) -> Option<SharedString> {
+        let mode = self.org_scope.projects_mode.read(cx);
+        self.cloud_ui.default_chip(mode, &self.groups.groups)
+    }
+
+    /// The person picked where the new session runs in Runs on (`CloudUi::pick_run`).
+    pub(super) fn run_picked(&mut self, cloud: bool, cx: &mut Context<Self>) {
+        let mode = self.org_scope.projects_mode.read(cx);
+        if self.cloud_ui.pick_run(cloud, mode, &mut self.groups.groups) {
+            self.save_groups();
+        }
+    }
+
+    /// "Cloud by default for this project" picked in Runs on: the kept pick goes, and the session follows the
+    /// project's default again, on the project's own repository.
+    pub(super) fn pick_project_default(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay.close_launch_menu();
+        let Some(changed) = self.cloud_ui.follow_default_again(&mut self.groups.groups) else {
+            return;
+        };
+        if changed {
+            self.save_groups();
+        }
+        self.leave_plain();
+        // Applied afresh, on the project's own repository.
+        self.cloud_ui.on = false;
+        self.follow_cloud_default(window, cx);
+        cx.notify();
+    }
+
+    /// The project's row in Runs on, in a Gateway project.
+    pub(super) fn default_row(&self, cx: &mut Context<Self>) -> Option<super::projects_mode::DefaultRow> {
+        let mode = self.org_scope.projects_mode.read(cx);
+        let (checked, blocked) = self.cloud_ui.default_row(mode, &self.groups.groups)?;
+        let this = cx.entity().downgrade();
+        Some(super::projects_mode::DefaultRow {
+            checked,
+            blocked,
+            pick: std::rc::Rc::new(move |window, cx| {
+                if let Err(error) = this.update(cx, |this, cx| this.pick_project_default(window, cx)) {
+                    eprintln!("nexus-desktop-gpui: cloud default: {error}");
+                }
+            }),
+        })
+    }
+
+    /// Gateway refused a project start (`cloud/project_start.rs`): New session opens again with the message, on this
+    /// computer (the folder here, else the offer to clone), and says why. Nothing is queued for later. The refusal is
+    /// not kept as the person's pick.
+    pub(super) fn project_start_refused(
+        &mut self,
+        draft: &str,
+        start: Option<CloudStart>,
+        line: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = matches!(&self.view, View::Code(view) if view.id == draft);
+        if open {
+            self.edit_pending(window, cx);
+        } else if let Some(start) = &start {
+            self.keep_failed_start(start, window, cx);
+        }
+        if matches!(self.view, View::NewCode) {
+            // The message follows the session here: drafts are kept per place.
+            self.carry_draft(
+                |this, _, _| {
+                    this.cloud_ui
+                        .run_here_after_refusal(&mut this.code_form, &this.projects)
+                },
+                window,
+                cx,
+            );
+        }
+        self.composer.note = Some(format!("{line} It runs here now.").into());
+        cx.notify();
+    }
+
+    /// A project start made its session: its machine's sessions show in the project's group from now on.
+    pub(super) fn place_project_start(&mut self, start: &CloudStart) {
+        if super::cloud_default::place_project_start(&mut self.groups.groups, start) {
+            self.save_groups();
+        }
+    }
+
     /// The open view's cloud session while it starts.
     pub(super) fn starting_cloud(&self) -> Option<&CloudStart> {
         match &self.view {
@@ -749,7 +899,7 @@ impl Workspace {
     /// whose machine sleeps.
     pub(super) fn coming_machine(&self, view: &CodeView) -> Option<CloudView> {
         let session = match view.pending.as_ref().and_then(|pending| pending.cloud.as_ref()) {
-            Some(start) => start.session_id(),
+            Some(start) => start.machine_session(),
             None if view.blocks.is_empty() => view.id.clone(),
             None => return None,
         };
@@ -1018,11 +1168,12 @@ impl Workspace {
             move |this, ended, window, cx| match ended {
                 Ok(crate::cloud::Ended::Gone) => {
                     // Ended while it started: its waiting messages go, and so does its start.
-                    if let Some(start) = this.cloud_ui.starting.take_if(|start| start.session_id() == session) {
+                    let ours = |start: &CloudStart| start.session_id() == session || start.machine_session() == session;
+                    if let Some(start) = this.cloud_ui.starting.take_if(|start| ours(start)) {
                         start.waiting.end();
                         this.code_form.starting = None;
                     }
-                    let open = this.starting_cloud().filter(|start| start.session_id() == session);
+                    let open = this.starting_cloud().filter(|start| ours(start));
                     if let Some(start) = open {
                         start.waiting.end();
                     }
@@ -1172,6 +1323,7 @@ mod tests {
             },
             waiting: Waiting::default(),
             cloning: Default::default(),
+            project: None,
         };
         start.new.attachments.upload = Some(std::sync::Arc::default());
         for text in ["second", "third"] {

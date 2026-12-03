@@ -1113,6 +1113,13 @@ impl Workspace {
                 private: false,
                 pushed_at: None,
             });
+            // A project start goes back to its project, as the person had it.
+            if let Some(run) = &start.project {
+                self.cloud_ui.project = self
+                    .gateway_view(cx)
+                    .and_then(|view| view.in_project(None, Some(&run.id)));
+                self.cloud_ui.run_picked = true;
+            }
         } else {
             self.code_form.project = Some(pending.new.project_id);
         }
