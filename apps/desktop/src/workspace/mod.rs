@@ -47,8 +47,14 @@ mod gateway_rows;
 mod kept_chats;
 mod launch_motion;
 mod live_chat;
+#[cfg(test)]
+mod local_mode_tests;
 mod missing_dialog;
 mod new_project;
+mod new_project_clone;
+#[cfg(test)]
+mod new_project_clone_tests;
+mod new_project_clone_view;
 mod new_project_people;
 mod new_project_people_view;
 #[cfg(test)]

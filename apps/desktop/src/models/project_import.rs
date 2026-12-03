@@ -146,6 +146,33 @@ pub struct Inputs {
 }
 
 impl Inputs {
+    /// Local mode's inputs: there is no Gateway list, so no project holds a repository, no folder is in a group, and
+    /// none is hidden. `path` reads each folder's path.
+    pub fn local(
+        projects: &[CodeProject],
+        plain: &[PlainProject],
+        org: String,
+        path: &dyn Fn(&str) -> Option<String>,
+    ) -> Self {
+        Self {
+            folders: projects
+                .iter()
+                .filter(|project| project.machine.is_none())
+                .map(|project| (project.clone(), path(&project.id)))
+                .collect(),
+            plain: plain.to_vec(),
+            org,
+            ..Self::default()
+        }
+    }
+
+    /// Whether a folder here with a git remote could join, in Local mode: with no Gateway list, every one could.
+    pub fn local_unplaced(projects: &[CodeProject]) -> bool {
+        projects
+            .iter()
+            .any(|project| project.machine.is_none() && !project.remotes.is_empty())
+    }
+
     /// The sheet's plan with the organization's `linked` repositories.
     pub fn plan(&self, linked: &[LinkedRepo]) -> Plan {
         let folders: Vec<(&CodeProject, Option<String>)> = self

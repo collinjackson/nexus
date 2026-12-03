@@ -919,6 +919,7 @@ impl Workspace {
         let now_ms = code::now_ms();
         let group = v_flex().child(
             h_flex()
+                .group("projects-head")
                 .h(px(28.))
                 .mt(px(16.))
                 .pl(px(8.))
@@ -927,6 +928,8 @@ impl Workspace {
                 .text_color(palette.faint)
                 .gap(px(4.))
                 .child(self.render_project_filter_input(sb, palette, cx))
+                // Local mode's ⋯ (Import), left of the + so the + keeps its place (`sidebar_groups.rs`).
+                .children(self.render_local_projects_more(palette, cx))
                 .child(self.render_add_project(palette, cx)),
         );
         // Gateway mode: the saved list while the Gateway can't be reached says so, and skeleton rows wait for the first.
@@ -1547,7 +1550,13 @@ impl Workspace {
         if let Some(at) = local_head {
             projects.insert(at, self.render_local_head(palette, cx));
         }
-        group.children(projects).children(cloud)
+        // Local mode: the import offer at the foot, under every row (`sidebar_groups.rs`).
+        let offer = if filtering {
+            None
+        } else {
+            self.render_local_offer_foot(palette, cx)
+        };
+        group.children(projects).children(cloud).children(offer)
     }
 
     pub(super) fn toggle_project_menu(&mut self, id: &str, ids: &[String], cx: &mut Context<Self>) {

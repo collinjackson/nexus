@@ -1,7 +1,7 @@
-//! How New project looks (design `pag_efI7bKnKBTc3`, M4): the Add a project shell (520 wide, a fixed top, it fades in
-//! and rises 8 px), a name, Acme or Only me, the repositories as chips with their picker, people and teams with
+//! How New project looks (design `pag_efI7bKnKBTc3`, M4): the Add a project shell (520 wide, centred in the window, it
+//! fades in and rises 8 px), a name, Acme or Only me, the repositories as chips with their picker, people and teams with
 //! theirs, and a footer that is always there. While it saves, the footer names the step; a made project with a step
-//! missing says what, with Retry for only that.
+//! missing says what, with Retry for only that. Local mode adds a Folder field and its own footer.
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::input::Input;
@@ -12,6 +12,7 @@ use gpui_kit::*;
 use super::glyph;
 use super::new_project::{Load, NewProjectDialog, Picker};
 use super::project_dialog::view::project_button;
+use crate::models::local_clone::CloneState;
 use crate::models::project_create::{Access, LinkedRepo, Owner, Step, listed_in};
 use crate::models::project_writes::StepState;
 use crate::motion;
@@ -51,15 +52,34 @@ pub(super) fn line(
         .child(div().flex_1().min_w(px(0.)).child(text.into()))
 }
 
-/// The overlay and the panel every dialog of this kind uses; `width` is 520 for New project, 600 for Import.
+/// How far a dialog opened at `opened` has come in: 0 when it opens, 1 once `motion::UI_LONG` has passed, eased out.
+/// It counts from the dialog's own open time, not from element state, so a frame that drops that state can't restart
+/// the fade and leave the dialog faint.
+pub(super) fn dialog_reveal(opened: std::time::Instant, now: std::time::Instant) -> f32 {
+    let t = now.saturating_duration_since(opened).as_secs_f32() / motion::UI_LONG.as_secs_f32();
+    if t >= 1. { 1. } else { motion::ease_out(t.max(0.)) }
+}
+
+/// The overlay and the panel every dialog of this kind uses; `width` is 520 for New project, 600 for Import. Centred
+/// in the window. `reveal` (`dialog_reveal`) fades the overlay in and lifts the panel the last 8 px. The shell makes
+/// the panel and lays its ground first, then `content`: on a see-through window the ground is frosted glass, a child
+/// that must paint under the rest, or it blurs and tints the dialog's own text.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn dialog_shell(
     id: &'static str,
+    panel_id: &'static str,
     width: f32,
     palette: Palette,
+    reveal: f32,
+    window: &mut Window,
     on_away: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-    panel: Stateful<Div>,
+    content: impl IntoIterator<Item = AnyElement>,
 ) -> AnyElement {
-    let panel = panel
+    if reveal < 1. {
+        window.request_animation_frame();
+    }
+    let panel = v_flex()
+        .id(panel_id)
         .debug_selector(move || id.into())
         .occlude()
         .relative()
@@ -71,8 +91,9 @@ pub(super) fn dialog_shell(
         .shadow(palette.pop_shadow(palette.border))
         .text_size(px(13.5))
         .text_color(palette.foreground)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-    deferred(motion::fade_in(
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .children(content);
+    deferred(
         div()
             .id(SharedString::from(format!("{id}-overlay")))
             .absolute()
@@ -81,14 +102,13 @@ pub(super) fn dialog_shell(
             .size_full()
             .occlude()
             .bg(palette.scrim)
+            .opacity(reveal)
             .flex()
-            .items_start()
+            .items_center()
             .justify_center()
-            .pt(relative(0.12))
             .on_mouse_down(MouseButton::Left, on_away)
-            .child(motion::arrive(panel, SharedString::from(format!("{id}-arrive")), 8.)),
-        SharedString::from(format!("{id}-fade")),
-    ))
+            .child(panel.top(px(8. * (1. - reveal)))),
+    )
     .with_priority(2)
     .into_any_element()
 }
@@ -209,8 +229,11 @@ pub(super) fn picker_box(
         .child(
             div()
                 .id(SharedString::from(format!("{id}-rows")))
+                .debug_selector(move || format!("{id}-rows"))
                 .max_h(px(220.))
                 .overflow_y_scroll()
+                // The list scrolls alone: a wheel over it never moves the dialog under it.
+                .on_scroll(|_, _, cx| cx.stop_propagation())
                 .children(rows),
         )
         .children(foot.map(|foot| {
@@ -227,7 +250,9 @@ pub(super) fn picker_box(
         }))
 }
 
-/// A checkbox: filled with a check when on, faint when it can't be picked.
+/// A checkbox: filled with a check when on, faint when it can't be picked. On, it is the filled control's pair, as the
+/// primary button: `primary` with a `primary_foreground` check. Both are solid; `background` is see-through on a
+/// frosted window and lost the check against the fill.
 pub(super) fn checkbox(on: bool, enabled: bool, palette: Palette) -> Div {
     div()
         .flex_none()
@@ -237,10 +262,10 @@ pub(super) fn checkbox(on: bool, enabled: bool, palette: Palette) -> Div {
         .items_center()
         .justify_center()
         .border_1()
-        .border_color(if on { palette.foreground } else { palette.icon })
+        .border_color(if on { palette.primary } else { palette.icon })
         .when(on, |box_| {
-            box_.bg(palette.foreground)
-                .child(glyph(Lucide::Check, palette.background).size(px(12.)))
+            box_.bg(palette.primary)
+                .child(glyph(Lucide::Check, palette.primary_foreground).size(px(12.)))
         })
         .when(!enabled, |box_| box_.opacity(0.4))
 }
@@ -276,14 +301,15 @@ pub(super) fn quiet_text(text: impl Into<SharedString>, palette: Palette) -> Div
 }
 
 impl Render for NewProjectDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = crate::pages::palette(cx);
-        self.render_dialog(palette, cx)
+        self.render_dialog(palette, window, cx)
     }
 }
 
 impl NewProjectDialog {
-    fn render_dialog(&self, palette: Palette, cx: &Context<Self>) -> AnyElement {
+    fn render_dialog(&self, palette: Palette, window: &mut Window, cx: &Context<Self>) -> AnyElement {
+        let reveal = dialog_reveal(self.opened, cx.background_executor().now());
         let creating = self.mode.read(cx).creating();
         let made = creating.and_then(|creating| creating.project.as_ref());
         let busy = creating.is_some_and(|creating| creating.busy());
@@ -296,32 +322,35 @@ impl NewProjectDialog {
         } else {
             self.render_form(busy, palette, cx)
         };
-        let panel = v_flex()
-            .id("new-project-panel")
-            .child(title_row(
+        let content = [
+            title_row(
                 "new-project-close",
                 title,
-                !busy,
+                !busy && !self.cloning(),
                 palette,
                 cx.listener(|this, _, window, cx| this.close(window, cx)),
-            ))
-            .child(
-                div()
-                    .id("new-project-scroll")
-                    .overflow_y_scroll()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .px(px(24.))
-                    .pb(px(20.))
-                    .child(body),
             )
-            .child(self.render_footer(palette, cx));
+            .into_any_element(),
+            div()
+                .id("new-project-scroll")
+                .overflow_y_scroll()
+                .flex_1()
+                .min_h(px(0.))
+                .px(px(24.))
+                .pb(px(20.))
+                .child(body)
+                .into_any_element(),
+            self.render_footer(palette, cx),
+        ];
         dialog_shell(
             "new-project",
+            "new-project-panel",
             520.,
             palette,
+            reveal,
+            window,
             cx.listener(|this, _, window, cx| this.close(window, cx)),
-            panel,
+            content,
         )
     }
 
@@ -352,10 +381,11 @@ impl NewProjectDialog {
                 })
                 .bg(palette.background)
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .child(Input::new(&self.name).appearance(false).disabled(busy)),
+                    div().flex_1().min_w(px(0.)).child(
+                        Input::new(&self.name)
+                            .appearance(false)
+                            .disabled(busy || self.clones.is_some()),
+                    ),
                 ),
         );
         if let Some(why) = name_refused {
@@ -363,6 +393,24 @@ impl NewProjectDialog {
                 line("new-project-name-error", Lucide::X, palette.status_failed, why, palette)
                     .debug_selector(|| "new-project-name-error".into()),
             );
+        }
+        // Local mode: the project is its folder (design L-FOLDER). It follows the name until Choose… picks another.
+        if self.local(cx) {
+            body = body
+                .child(label("Folder", None, palette))
+                .child(self.render_folder(busy, palette, cx));
+            if let Some(why) = self.folder_error.clone() {
+                body = body.child(
+                    line(
+                        "new-project-folder-error",
+                        Lucide::X,
+                        palette.status_failed,
+                        why,
+                        palette,
+                    )
+                    .debug_selector(|| "new-project-folder-error".into()),
+                );
+            }
         }
         if !personal_org {
             let company = self.owner == Owner::Company;
@@ -428,6 +476,63 @@ impl NewProjectDialog {
         body.into_any_element()
     }
 
+    /// Local mode's Folder field: the folder the project will be, home shown as `~`, and Choose… inside it.
+    fn render_folder(&self, busy: bool, palette: Palette, cx: &Context<Self>) -> AnyElement {
+        let busy = busy || self.clones.is_some();
+        let shown: SharedString = self
+            .folder(cx)
+            .map(|folder| crate::paths::shown(&folder))
+            .unwrap_or_default()
+            .into();
+        h_flex()
+            .id("new-project-folder")
+            .debug_selector(|| "new-project-folder".into())
+            .h(px(36.))
+            .pl(px(10.))
+            .pr(px(4.))
+            .gap(px(8.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(if self.folder_error.is_some() {
+                palette.status_failed
+            } else {
+                palette.border
+            })
+            .bg(palette.background)
+            .child(glyph(Lucide::Folder, palette.icon).size(px(14.)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .truncate()
+                    .text_color(palette.secondary)
+                    .child(shown),
+            )
+            .child(
+                div()
+                    .id("new-project-folder-choose")
+                    .debug_selector(|| "new-project-folder-choose".into())
+                    .flex_none()
+                    .h(px(28.))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(palette.border)
+                    .text_size(px(12.5))
+                    .when(busy, |button| button.opacity(0.4))
+                    .when(!busy, |button| {
+                        button
+                            .cursor_pointer()
+                            .hover(|style| style.bg(palette.hover))
+                            .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx)))
+                    })
+                    .child("Choose…"),
+            )
+            .into_any_element()
+    }
+
     fn render_repos(&self, palette: Palette, cx: &Context<Self>) -> AnyElement {
         let linked = match &self.linked {
             Load::Ready(linked) => linked,
@@ -450,45 +555,58 @@ impl NewProjectDialog {
             return self.render_no_linked_repos(palette, cx);
         }
         let open = self.picker == Some(Picker::Repos);
+        let cloning = self.clones.is_some();
         let chips = h_flex()
             .flex_wrap()
             .gap(px(6.))
             .children(self.repos.iter().map(|repo| {
                 let picked = repo.clone();
+                // Once the clones start (Local mode), each chip marks its clone and can't be taken off.
+                let state = self.clone_state(&repo.key);
+                let (icon, color) = state.map_or((Lucide::GitBranch, palette.icon), |state| {
+                    super::new_project_clone_view::clone_look(state, palette)
+                });
+                let selector = format!("new-project-chip-{}", repo.key);
                 chip(
-                    SharedString::from(format!("new-project-chip-{}", repo.key)),
-                    Lucide::GitBranch,
-                    palette.icon,
-                    repo.full_name.clone().into(),
-                    false,
+                    SharedString::from(selector.clone()),
+                    icon,
+                    color,
+                    super::new_project_clone_view::clone_text(&repo.full_name, state),
+                    matches!(state, Some(CloneState::Failed(_))),
                     palette,
                 )
-                .child(
-                    div()
-                        .id(SharedString::from(format!("new-project-chip-x-{}", repo.key)))
-                        .cursor_pointer()
-                        .child(glyph(Lucide::X, palette.icon).size(px(12.)))
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_repo(picked.clone(), cx))),
-                )
+                .debug_selector(move || selector.clone())
+                .when(state.is_none(), |chip| {
+                    chip.child(
+                        div()
+                            .id(SharedString::from(format!("new-project-chip-x-{}", repo.key)))
+                            .cursor_pointer()
+                            .child(glyph(Lucide::X, palette.icon).size(px(12.)))
+                            .on_click(cx.listener(move |this, _, _, cx| this.toggle_repo(picked.clone(), cx))),
+                    )
+                })
             }))
-            .child(
-                chip(
-                    "new-project-add-repo",
-                    Lucide::Plus,
-                    palette.icon,
-                    "Add".into(),
-                    false,
-                    palette,
+            .when(!cloning, |chips| {
+                chips.child(
+                    chip(
+                        "new-project-add-repo",
+                        Lucide::Plus,
+                        palette.icon,
+                        "Add".into(),
+                        false,
+                        palette,
+                    )
+                    .debug_selector(|| "new-project-add-repo".into())
+                    .cursor_pointer()
+                    .when(open, |chip| chip.bg(palette.selected))
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_picker(Picker::Repos, window, cx))),
                 )
-                .debug_selector(|| "new-project-add-repo".into())
-                .cursor_pointer()
-                .when(open, |chip| chip.bg(palette.selected))
-                .on_click(cx.listener(|this, _, window, cx| this.toggle_picker(Picker::Repos, window, cx))),
-            );
+            });
         // The chips and the picker are one field: a press anywhere else closes the picker.
         let mut repos = v_flex()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_picker(Picker::Repos, cx)))
-            .child(chips);
+            .child(chips)
+            .children(self.render_clone_failures(palette));
         if open {
             let query = self.search.read(cx).value().to_lowercase();
             let projects = self
@@ -729,6 +847,9 @@ impl NewProjectDialog {
     }
 
     fn render_footer(&self, palette: Palette, cx: &Context<Self>) -> AnyElement {
+        if let Some(reason) = self.local_reason(cx) {
+            return self.render_local_footer(reason, palette, cx);
+        }
         let creating = self.mode.read(cx).creating();
         let busy = creating.is_some_and(|creating| creating.busy());
         let made = creating.is_some_and(|creating| creating.project.is_some());
@@ -821,6 +942,59 @@ impl NewProjectDialog {
                 );
         }
         footer.into_any_element()
+    }
+
+    /// Local mode's footer (design `pag_efI7bKnKBTc3`, L-DEFAULT): the unavailable line and what a plain project keeps,
+    /// then Cancel, "Make it on this computer", and Create greyed as other unavailable parts are.
+    fn render_local_footer(&self, reason: SharedString, palette: Palette, cx: &Context<Self>) -> AnyElement {
+        if let Some(clones) = &self.clones {
+            return self.render_clone_footer(clones, palette, cx);
+        }
+        let here = self.can_make_here(cx);
+        let note: SharedString = format!(
+            "{reason} On this computer a project is its folder, with its repositories cloned into it. People wait for \
+             cloud projects."
+        )
+        .into();
+        v_flex()
+            .px(px(24.))
+            .py(px(16.))
+            .gap(px(12.))
+            .border_t_1()
+            .border_color(palette.border)
+            .child(
+                h_flex()
+                    .id("new-project-note")
+                    .debug_selector(|| "new-project-note".into())
+                    .gap(px(8.))
+                    .items_start()
+                    .text_size(px(12.))
+                    .line_height(px(17.))
+                    .text_color(palette.faint)
+                    .child(div().pt(px(2.5)).child(glyph(Lucide::Info, palette.icon).size(px(12.))))
+                    .child(div().flex_1().min_w(px(0.)).child(note)),
+            )
+            .child(
+                h_flex()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(
+                        project_button("new-project-cancel", "Cancel", false, true, palette)
+                            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
+                    )
+                    .child(
+                        project_button("new-project-here", "Make it on this computer", false, here, palette)
+                            .when(here, |button| {
+                                button.on_click(cx.listener(|this, _, _, cx| this.make_here(cx)))
+                            }),
+                    )
+                    .child(
+                        project_button("new-project-create", "Create project", true, true, palette)
+                            .opacity(super::projects_mode::UNAVAILABLE)
+                            .cursor_default(),
+                    ),
+            )
+            .into_any_element()
     }
 }
 

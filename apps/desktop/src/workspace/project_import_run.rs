@@ -5,8 +5,13 @@
 //! again alone, with its keys; one refused for its name is tried with the new name and a fresh key. Nothing local is
 //! deleted.
 //!
-//! The sheet is offered once per organization and account, in Gateway mode, while something here can join: a card
-//! under "On this computer". Not now remembers that; the head's ⋯ menu opens it any time (`sidebar_groups.rs`).
+//! The sheet is offered once per organization and account while something here can join: a card under "On this
+//! computer". Not now remembers that; the head's ⋯ menu opens it any time (`sidebar_groups.rs`).
+//!
+//! Local mode shows the same offer and sheet with Import off. Which project holds a repository needs the Gateway's
+//! project list, so a repository the organization linked reads as a new project and links are not known. Its offer's
+//! dismissal is kept apart from Gateway mode's (`ProjectsMode::offer_scope`), so the offer that can import shows once
+//! projects are on. Nothing runs.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -82,6 +87,8 @@ pub(super) struct ImportSheet {
     /// A refused name's field, by local id.
     pub names: HashMap<String, Entity<InputState>>,
     pub phase: Phase,
+    /// When the sheet opened: its fade-in counts from here (`dialog_reveal`).
+    pub opened: std::time::Instant,
     /// What the plan reads, taken when the sheet opened.
     inputs: Inputs,
     pub personal_org: bool,
@@ -124,6 +131,7 @@ impl ImportSheet {
             runs: HashMap::new(),
             names: HashMap::new(),
             phase: Phase::Review,
+            opened: cx.background_executor().now(),
             inputs,
             personal_org,
             _subscription: cx.observe(&mode, |_, _, cx| cx.notify()),
@@ -145,6 +153,11 @@ impl ImportSheet {
     /// The organization's name as the person reads it.
     pub fn org(&self) -> &str {
         &self.inputs.org
+    }
+
+    /// Local mode: the sheet shows what could join, and Import is off.
+    pub fn local(&self, cx: &App) -> bool {
+        !self.mode.read(cx).mode().gateway()
     }
 
     /// A Link row's project: the pick, else its first choice.
@@ -253,9 +266,9 @@ impl ImportSheet {
         cx.notify();
     }
 
-    /// Import: each checked row, one at a time. Offline nothing is sent.
+    /// Import: each checked row, one at a time. Offline, or in Local mode, nothing is sent.
     pub fn run(&mut self, cx: &mut Context<Self>) {
-        if self.mode.read(cx).offline() {
+        if self.local(cx) || self.mode.read(cx).offline() {
             return;
         }
         if self.phase == Phase::Running || self.checked.is_empty() {
@@ -336,6 +349,10 @@ impl ImportSheet {
                     None => (Step::Create, run.create_key.clone(), None),
                     Some((id, _)) => (Step::Repo(repo.clone()), run.repo_key.clone(), Some(id.clone())),
                 };
+                // Local mode never sends a project write: the Gateway has projects off.
+                if self.local(cx) {
+                    return;
+                }
                 let body = create_body(&name, owner, self.personal_org);
                 let Some((verb, path, body)) = step_call(&step, project.as_deref(), Some(body)) else {
                     return;

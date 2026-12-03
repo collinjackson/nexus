@@ -1,15 +1,21 @@
-//! New project in Gateway mode: one dialog with a name, Acme or Only me, the organization's linked repositories, and
-//! people and teams. It opens from the "+" by Projects and from the palette (`sidebar_groups.rs`). The dialog is its own
+//! New project: one dialog with a name, Acme or Only me, the organization's linked repositories, and people and teams.
+//! It opens from the "+" by Projects and from the palette (`sidebar_groups.rs`), in both modes. The dialog is its own
 //! view: it holds its fields and reads its lists. Saving is the projects model's (`models/project_writes.rs`); the
-//! dialog shows its steps and what is missing. Local mode keeps its own "New project", a name field in the list.
+//! dialog shows its steps and what is missing. In Local mode the dialog reads the same lists but Create is off, with the
+//! unavailable line, and a Folder field: "Make it on this computer" asks the window to add that folder as a Code project
+//! (as Open a folder does) and open a new session in it with the full home (`DialogEvent::MakeHere`). Local mode never
+//! sends a project write.
 
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use serde_json::Value;
 
 use crate::models::gateway_projects::ProjectsGateway;
+use crate::models::local_clone::{Cloner, LocalClones, git_cloner};
 use crate::models::project_create::{
     Access, Candidate, Draft, LinkedRepo, MemberPick, MemberRole, Owner, Subject, access, parse_linked, parse_people,
     parse_teams,
@@ -65,6 +71,31 @@ pub(super) enum DialogEvent {
     OpenProject(String),
     /// A Settings page opens; the dialog closed unless it saves.
     OpenSettings { page: PageId, closed: bool },
+    /// Local mode's "Make it on this computer": the window adds `folder` as a Code project, then calls `made_here`, or
+    /// `folder_refused` with why it could not.
+    MakeHere(PathBuf),
+}
+
+/// A folder name from a project's name: path separators and the other characters a folder can't hold become "-", and
+/// a name with nothing left is "project".
+pub(super) fn folder_name(name: &str) -> String {
+    let safe: String = name
+        .trim()
+        .chars()
+        .map(|c| if matches!(c, '/' | '\\' | ':' | '\0') { '-' } else { c })
+        .collect();
+    let safe = safe.trim().to_string();
+    if safe.is_empty() || safe.chars().all(|c| c == '.') {
+        "project".into()
+    } else {
+        safe
+    }
+}
+
+/// Where "Make it on this computer" puts a project by default: a folder named for it in the app's own projects folder
+/// (`<data dir>/projects/<name>`). The folder's name is the project's name, as Open a folder names it.
+pub(super) fn default_project_folder(name: &str) -> Option<PathBuf> {
+    crate::paths::data_dir().map(|data| data.join("projects").join(folder_name(name)))
 }
 
 pub(super) struct NewProjectDialog {
@@ -83,6 +114,21 @@ pub(super) struct NewProjectDialog {
     pub people: Load<Vec<Candidate>>,
     pub teams: Load<Vec<Candidate>>,
     pub who: Who,
+    /// When the dialog opened: its fade-in counts from here (`dialog_reveal`).
+    pub opened: std::time::Instant,
+    /// Local mode: the folder the person chose with Choose…. Until then the folder follows the name
+    /// (`default_project_folder`).
+    pub chosen_folder: Option<PathBuf>,
+    /// Local mode: why the folder could not be made, under the Folder field.
+    pub folder_error: Option<SharedString>,
+    /// Local mode: the picked repositories' clones into the folder, once "Make it on this computer" starts them
+    /// (`new_project_clone.rs`).
+    pub clones: Option<LocalClones>,
+    /// What clones a repository: git, or a test's stand-in.
+    pub cloner: Cloner,
+    /// Git's last word on the running clone, for its chip.
+    pub(super) clone_seen: Arc<Mutex<Option<(String, Option<u8>)>>>,
+    pub(super) clone_task: Option<Task<()>>,
     /// The repositories the person's GitHub sign-in reads, by `owner/name` (`Cloud::repos`): None until known.
     seen: Option<Result<Vec<String>, SharedString>>,
     pub mode: Entity<ProjectsMode>,
@@ -115,6 +161,8 @@ impl NewProjectDialog {
                     this.mode.update(cx, |mode, _| mode.drop_refused_create());
                     cx.notify();
                 }
+                // Local mode: Enter takes the one action that is on, as the old name field did.
+                InputEvent::PressEnter { .. } if this.local(cx) => this.make_here(cx),
                 InputEvent::PressEnter { .. } => this.submit(window, cx),
                 _ => {}
             }),
@@ -156,6 +204,13 @@ impl NewProjectDialog {
             people: Load::Loading,
             teams: Load::Loading,
             who,
+            opened: cx.background_executor().now(),
+            chosen_folder: None,
+            folder_error: None,
+            clones: None,
+            cloner: git_cloner(),
+            clone_seen: Arc::default(),
+            clone_task: None,
             seen,
             mode,
             gateway,
@@ -204,7 +259,7 @@ impl NewProjectDialog {
 
     /// Forget the save and give the focus back, unless it saves. True when the dialog may go.
     fn let_go(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.mode.update(cx, |mode, _| mode.drop_create()) {
+        if self.cloning() || !self.mode.update(cx, |mode, _| mode.drop_create()) {
             return false;
         }
         if let Some(restore) = self.restore.take() {
@@ -309,8 +364,9 @@ impl NewProjectDialog {
     }
 
     /// The fields stay as they are while the save runs and once the project is made.
+    /// No field changes: a save runs, or the clones started (their folder and repositories are set).
     pub fn locked(&self, cx: &App) -> bool {
-        self.mode.read(cx).create_locked()
+        self.mode.read(cx).create_locked() || self.clones.is_some()
     }
 
     /// `full_name`'s access for the person (`project_create::access`).
@@ -323,8 +379,85 @@ impl NewProjectDialog {
         matches!(&self.seen, Some(Err(error)) if error.as_ref() == crate::cloud::GITHUB_NOT_CONNECTED)
     }
 
+    /// Local mode: the organization's Gateway has projects off.
+    pub fn local(&self, cx: &App) -> bool {
+        !self.mode.read(cx).mode().gateway()
+    }
+
+    /// Local mode: Create is off with the unavailable line (`models/projects_mode.rs`). None in Gateway mode.
+    pub fn local_reason(&self, cx: &App) -> Option<SharedString> {
+        self.local(cx)
+            .then(|| crate::projects_mode::unavailable_line(&self.who.org).into())
+    }
+
+    /// Whether "Make it on this computer" is on: Local mode, the name has text, and there is a folder for it.
+    pub fn can_make_here(&self, cx: &App) -> bool {
+        self.local(cx) && !self.name.read(cx).value().trim().is_empty() && self.folder(cx).is_some()
+    }
+
+    /// Local mode: the new project's folder. The one chosen with Choose…, else one named for the project in the app's
+    /// projects folder (`default_project_folder`).
+    pub fn folder(&self, cx: &App) -> Option<PathBuf> {
+        self.chosen_folder
+            .clone()
+            .or_else(|| default_project_folder(self.name.read(cx).value().as_ref()))
+    }
+
+    /// Choose…: the system's folder picker. The folder picked is the project's, and the name no longer moves it.
+    pub fn choose_folder(&mut self, cx: &mut Context<Self>) {
+        let picked = super::project_dialog::pick_project_folder(cx);
+        cx.spawn(async move |this, cx| {
+            let picked = picked.await;
+            let _ = this.update(cx, |this, cx| {
+                match picked {
+                    Ok(Some(path)) => {
+                        this.chosen_folder = Some(path);
+                        this.folder_error = None;
+                    }
+                    Ok(None) => {}
+                    Err(error) => this.folder_error = Some(error.into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// "Make it on this computer": the picked repositories are cloned into the folder first (`new_project_clone.rs`),
+    /// then the window adds the folder as a Code project (`DialogEvent::MakeHere`). The owner and people wait for cloud
+    /// projects; nothing is sent to the Gateway.
+    pub fn make_here(&mut self, cx: &mut Context<Self>) {
+        if !self.can_make_here(cx) || self.clones.is_some() {
+            return;
+        }
+        let Some(folder) = self.folder(cx) else {
+            return;
+        };
+        if self.repos.is_empty() {
+            cx.emit(DialogEvent::MakeHere(folder));
+        } else {
+            self.start_clones(folder, cx);
+        }
+    }
+
+    /// The window could not make the folder's project: the dialog stays open and says why.
+    pub fn folder_refused(&mut self, why: SharedString, cx: &mut Context<Self>) {
+        self.folder_error = Some(why);
+        cx.notify();
+    }
+
+    /// The folder's project was added: the focus goes back, and the window closes the dialog.
+    pub fn made_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(restore) = self.restore.take() {
+            restore.focus(window, cx);
+        }
+    }
+
     /// Why Create is off, if it is.
     pub fn blocked(&self, cx: &App) -> Option<&'static str> {
+        if self.local(cx) {
+            return Some("");
+        }
         let mode = self.mode.read(cx);
         if mode.offline() {
             return Some("You're offline. Create waits until Nexus reconnects.");

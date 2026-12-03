@@ -26,6 +26,9 @@ use super::projects_mode::{ProjectsEvent, ProjectsMode};
 /// How long the line saying where Import went stays after Not now.
 pub const IMPORT_HINT: Duration = Duration::from_secs(6);
 
+/// What sets Local mode's offer dismissal apart from Gateway mode's, after the account's scope.
+pub const LOCAL_OFFER: &str = "|local";
+
 /// Where one step is.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StepState {
@@ -178,7 +181,8 @@ impl ProjectsMode {
         gateway: Option<Rc<dyn ProjectsGateway>>,
         cx: &mut Context<Self>,
     ) {
-        if self.offline() || self.creating().is_some_and(Creating::busy) || self.scope.is_none() {
+        if !self.mode.gateway() || self.offline() || self.creating().is_some_and(Creating::busy) || self.scope.is_none()
+        {
             return;
         }
         let Some(gateway) = gateway else {
@@ -197,8 +201,11 @@ impl ProjectsMode {
         self.next_create_step(cx);
     }
 
-    /// Send the next waiting step; with none left, the save is over.
+    /// Send the next waiting step; with none left, the save is over. Local mode never sends a project write.
     fn next_create_step(&mut self, cx: &mut Context<Self>) {
+        if !self.mode.gateway() {
+            return;
+        }
         let Some(creating) = &mut self.store.ops.creating else {
             return;
         };
@@ -346,7 +353,7 @@ impl ProjectsMode {
     }
 
     fn next_gap_step(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.offline() {
+        if !self.mode.gateway() || self.offline() {
             return;
         }
         let scope = self.scope.clone();
@@ -444,6 +451,17 @@ impl ProjectsMode {
     pub fn add_made(&mut self, project: ProjectSummary, cx: &mut Context<Self>) {
         self.store.add_made(project);
         cx.notify();
+    }
+
+    /// Where the import offer's dismissal is kept: the account's scope in Gateway mode, and apart from it in Local mode
+    /// ([`LOCAL_OFFER`]), so the offer that can import shows once projects are on.
+    pub fn offer_scope(&self) -> Option<String> {
+        let scope = self.scope.as_deref()?;
+        Some(if self.mode.gateway() {
+            scope.to_string()
+        } else {
+            format!("{scope}{LOCAL_OFFER}")
+        })
     }
 
     /// The organization's linked repositories for the import offer: None not asked, Some(None) reading.

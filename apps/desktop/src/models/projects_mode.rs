@@ -53,9 +53,11 @@ pub struct ProjectsMode {
 /// What the window does when the model changes, beyond a redraw.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProjectsEvent {
-    /// A Gateway list was taken: the links of this computer's folders follow (`ProjectsMode::link`).
+    /// The probe answered: in Gateway mode a list was taken, and the links of this computer's folders follow
+    /// (`ProjectsMode::link`). In both modes the import offer looks again at what could join.
     Listed,
-    /// Another account or organization, or projects turned off: New project's dialog and Import's sheet go with it.
+    /// Another account or organization, or projects turned on or off: New project's dialog and Import's sheet go with
+    /// it, as the other mode's do other things.
     Reset,
     /// New project saved Gateway project `id` with nothing missing (`project_writes.rs`): the dialog closes and the
     /// group opens.
@@ -165,6 +167,10 @@ impl ProjectsMode {
         if let Some(mode) = answer.as_ref().and_then(from_probe) {
             if let Err(error) = save(scope, mode) {
                 eprintln!("nexus-desktop-gpui: projects mode: {error}");
+            }
+            // The other mode's dialog and sheet do other things: they close with the switch.
+            if self.mode != mode {
+                cx.emit(ProjectsEvent::Reset);
             }
             self.mode = mode;
         }

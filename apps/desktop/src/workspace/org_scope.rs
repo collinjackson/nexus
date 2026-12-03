@@ -211,17 +211,23 @@ impl Workspace {
         }
     }
 
-    /// Read the organization's linked repositories for the import offer, once per account, in Gateway mode, when a
+    /// Read the organization's linked repositories for the import offer, once per account, in both modes, when a
     /// folder here could join and the offer was not dismissed (`ProjectsMode::read_linked_for_offer`).
     pub(super) fn read_linked_for_offer(&mut self, cx: &mut Context<Self>) {
         let mode = self.org_scope.projects_mode.read(cx);
-        let Some(scope) = mode.scope().filter(|_| mode.mode().gateway()) else {
+        let Some(scope) = mode.offer_scope() else {
             return;
         };
-        if self.groups.groups.import_dismissed(scope) || mode.linked_for_offer().is_some() {
+        if self.groups.groups.import_dismissed(&scope) || mode.linked_for_offer().is_some() {
             return;
         }
-        if !self.gateway_view(cx).is_some_and(|view| view.unplaced()) {
+        // Local mode has no Gateway list: every folder here with a remote could join.
+        let unplaced = if mode.mode().gateway() {
+            self.gateway_view(cx).is_some_and(|view| view.unplaced())
+        } else {
+            crate::models::project_import::Inputs::local_unplaced(&self.projects)
+        };
+        if !unplaced {
             return;
         }
         let gateway = self.projects_gateway();

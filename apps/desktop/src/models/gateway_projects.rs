@@ -196,8 +196,8 @@ impl ProjectsMode {
         }
         if !self.mode.gateway() {
             self.store.next = None;
-            // Projects turned off: New project and Import are Gateway mode's.
-            cx.emit(ProjectsEvent::Reset);
+            // Local mode draws the same import offer, greyed where it needs projects: the window reads what could join.
+            cx.emit(ProjectsEvent::Listed);
             return;
         }
         cx.emit(ProjectsEvent::Listed);

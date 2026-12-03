@@ -15,7 +15,9 @@ use super::code_dock::menu_box;
 use super::gateway_groups::{GATEWAY_KEY, gateway_id};
 use super::new_project::{DialogEvent, NewProjectDialog};
 use super::project_import_run::{ImportEvent, ImportSheet};
-use super::project_import_view::{OnClick, gap_line, local_head, local_head_menu, offer_card};
+use super::project_import_view::{
+    OnClick, gap_line, local_head, local_head_menu, local_offer_foot, local_projects_more, offer_card,
+};
 use super::sidebar::Sidebar;
 use super::sidebar::{ROW, ROW_TEXT, hint, note, small_button};
 use super::{SettingsSection, View, Workspace, glyph};
@@ -43,9 +45,9 @@ pub(super) struct GroupsState {
     pub adding_in_menu: bool,
     /// Plain projects the person folded.
     pub folded: std::collections::HashSet<String>,
-    /// Gateway mode's New project dialog, while open (`new_project.rs`).
+    /// The New project dialog, while open (`new_project.rs`).
     pub new_project: Option<(Entity<NewProjectDialog>, Subscription)>,
-    /// Gateway mode's Import local projects sheet, while open (`project_import_run.rs`).
+    /// The Import local projects sheet, while open (`project_import_run.rs`).
     pub import_sheet: Option<(Entity<ImportSheet>, Subscription)>,
     /// The organization's groups didn't read, so they show empty. No save runs until a read succeeds: a save would
     /// write the empty groups over the organization's projects once the file reads again.
@@ -242,8 +244,8 @@ impl Workspace {
         self.groups.pending = Some(Home::Plain(id));
     }
 
-    /// Opens the name field for a new plain project: in the sidebar, or in the new session's project menu (`in_menu`),
-    /// where Enter also starts a chat in it.
+    /// Opens the name field for a new plain project: in the new session's project menu (`in_menu`), where Enter also
+    /// starts a chat in it. The sidebar's New project is the dialog (`new_project.rs`).
     pub(super) fn begin_new_project(&mut self, in_menu: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.account_gateway().is_none() {
             return;
@@ -348,20 +350,8 @@ impl Workspace {
                                     cx.notify();
                                 }))
                                 .children(self.account_gateway().is_some().then(|| {
-                                    // Gateway mode: the New project dialog, off while offline. Local mode: as before.
-                                    if !self.org_scope.projects_mode.read(cx).mode().gateway() {
-                                        return item(
-                                            "project-new",
-                                            Lucide::FolderPlus,
-                                            tr("New project"),
-                                            tr("A name for work with no code"),
-                                        )
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            cx.stop_propagation();
-                                            this.begin_new_project(false, window, cx);
-                                        }))
-                                        .into_any_element();
-                                    }
+                                    // The New project dialog, in both modes; off while Gateway mode is offline. Local
+                                    // mode is never offline here: its dialog still makes a project on this computer.
                                     let detail = format!("Repos and people, in {}", self.org_shown());
                                     let row = item("project-new", Lucide::FolderPlus, tr("New project"), detail.into());
                                     if self.projects_offline(cx) {
@@ -407,14 +397,10 @@ impl Workspace {
         })
     }
 
-    /// The "+" menu's and the palette's New project: the dialog in Gateway mode (`new_project.rs`), the name field in
-    /// Local mode.
+    /// The "+" menu's and the palette's New project: the dialog (`new_project.rs`), in both modes. Its lists are reads
+    /// only; in Local mode nothing writes to `/v1/projects`.
     pub(super) fn open_new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay.close_add_group_menu();
-        if !self.org_scope.projects_mode.read(cx).mode().gateway() {
-            self.begin_new_project(false, window, cx);
-            return;
-        }
         let seen = self.cloud_ui.repos.as_ref().map(|repos| {
             repos
                 .as_ref()
@@ -427,9 +413,10 @@ impl Workspace {
             self.projects_gateway(),
         );
         let dialog = cx.new(|cx| NewProjectDialog::new(who, seen, mode, gateway, window, cx));
-        let subscription = cx.subscribe_in(&dialog, window, |this, _, event: &DialogEvent, window, cx| {
+        let subscription = cx.subscribe_in(&dialog, window, |this, dialog, event: &DialogEvent, window, cx| {
             match event {
                 DialogEvent::Closed => this.groups.new_project = None,
+                DialogEvent::MakeHere(folder) => this.make_project_here(dialog, folder, window, cx),
                 DialogEvent::OpenProject(id) => {
                     this.groups.new_project = None;
                     this.open_made_project(id, cx);
@@ -445,6 +432,39 @@ impl Workspace {
         });
         self.groups.new_project = Some((dialog, subscription));
         cx.notify();
+    }
+
+    /// Local mode's "Make it on this computer" (`DialogEvent::MakeHere`): a Code project in `folder`, as Open a folder
+    /// makes one. The folder is made if it is new; the project is added (`CodeRunner::add_project`), and its added event
+    /// opens a new session in it with the full home. A folder that can't be made keeps the dialog open and says why.
+    fn make_project_here(
+        &mut self,
+        dialog: &Entity<NewProjectDialog>,
+        folder: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.account_gateway().is_none() {
+            return;
+        }
+        let refused = if !self.project_scope_ready() {
+            Some("Wait for the workspace to open, then try again.".into())
+        } else if self.runner.is_none() {
+            Some(self.read_only_note())
+        } else {
+            std::fs::create_dir_all(folder)
+                .err()
+                .map(|error| format!("The folder could not be made: {error}").into())
+        };
+        if let Some(why) = refused {
+            dialog.update(cx, |dialog, cx| dialog.folder_refused(why, cx));
+            return;
+        }
+        if let Some(runner) = &self.runner {
+            runner.add_project(folder.to_path_buf(), Some(cx.entity_id()));
+        }
+        dialog.update(cx, |dialog, cx| dialog.made_here(window, cx));
+        self.groups.new_project = None;
     }
 
     /// Show a made project: its group unfolds and is the one picked.
@@ -466,16 +486,19 @@ impl Workspace {
             code.and_then(|code| code.project_folder(local).ok())
                 .map(|path| crate::pages::desktop_app::tilde(&path.to_string_lossy()))
         };
+        // Local mode has no Gateway list: no project holds a repository, and no folder is in a group.
+        if !self.org_scope.projects_mode.read(cx).mode().gateway() {
+            return Inputs::local(&self.projects, &self.groups.groups.projects, self.org_shown(), &path);
+        }
         self.gateway_view(cx)
             .map(|view| view.import_inputs(self.org_shown(), &path))
             .unwrap_or_default()
     }
 
-    /// Open Import's sheet (`project_import_run.rs`), in Gateway mode.
+    /// Open Import's sheet (`project_import_run.rs`), in both modes; Local mode's has Import off.
     pub(super) fn open_import_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay.close_local_head_menu();
-        let mode = self.org_scope.projects_mode.read(cx);
-        let Some(scope) = mode.scope().filter(|_| mode.mode().gateway()).map(str::to_string) else {
+        let Some(scope) = self.org_scope.projects_mode.read(cx).scope().map(str::to_string) else {
             return;
         };
         let inputs = self.import_inputs(true, cx);
@@ -508,12 +531,12 @@ impl Workspace {
         cx.notify();
     }
 
-    /// How many projects here the one-time offer says can join: Gateway mode, online, not dismissed for this account,
-    /// and the linked repositories read (once per account). None: no offer.
+    /// How many projects here the one-time offer says can join: online, not dismissed for this account and mode
+    /// (`ProjectsMode::offer_scope`), and the linked repositories read (once per account). None: no offer.
     fn import_offer(&self, cx: &App) -> Option<usize> {
         let mode = self.org_scope.projects_mode.read(cx);
-        let scope = mode.scope()?;
-        if mode.offline() || self.groups.import_sheet.is_some() || self.groups.groups.import_dismissed(scope) {
+        let scope = mode.offer_scope()?;
+        if mode.offline() || self.groups.import_sheet.is_some() || self.groups.groups.import_dismissed(&scope) {
             return None;
         }
         let linked = mode.linked_for_offer().flatten()?;
@@ -521,9 +544,10 @@ impl Workspace {
         (movable > 0).then_some(movable)
     }
 
-    /// Not now: the offer goes for this organization and account. The ⋯ by "On this computer" still opens the sheet.
+    /// Not now: the offer goes for this organization, account and mode. The ⋯ by "On this computer" (by Projects in
+    /// Local mode) still opens the sheet.
     pub(super) fn dismiss_import_offer(&mut self, cx: &mut Context<Self>) {
-        let Some(scope) = self.org_scope.projects_mode.read(cx).scope().map(str::to_string) else {
+        let Some(scope) = self.org_scope.projects_mode.read(cx).offer_scope() else {
             return;
         };
         self.groups.groups.dismiss_import(&scope);
@@ -536,9 +560,38 @@ impl Workspace {
 
     /// Gateway mode's "On this computer" head, with its ⋯ (Import), the line after Not now, and the offer once.
     pub(super) fn render_local_head(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let menu = self.render_import_menu(palette, cx);
+        let offer = self.render_offer_card(palette, cx);
+        let hint = self.org_scope.projects_mode.read(cx).import_hint();
+        local_head(menu, self.on_import_more(cx), hint, offer, palette)
+    }
+
+    /// Local mode (design `pag_efI7bKnKBTc3`, L-MENU): the Projects head's ⋯, left of its +, with Gateway mode's menu.
+    /// None in Gateway mode, which has the "On this computer" head instead.
+    pub(super) fn render_local_projects_more(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.org_scope.projects_mode.read(cx).mode().gateway() || self.account_gateway().is_none() {
+            return None;
+        }
+        let menu = self.render_import_menu(palette, cx);
+        Some(local_projects_more(menu, self.on_import_more(cx), palette))
+    }
+
+    /// Local mode (L-OFFER): the offer and the line after Not now, at the foot of Projects, so no row moves.
+    pub(super) fn render_local_offer_foot(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let mode = self.org_scope.projects_mode.read(cx);
+        if mode.mode().gateway() {
+            return None;
+        }
+        let hint = mode.import_hint();
+        let offer = self.render_offer_card(palette, cx);
+        local_offer_foot(hint, offer, palette)
+    }
+
+    /// The ⋯ menu of Import, while open: Import into the organization, off while offline.
+    fn render_import_menu(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let org = self.org_shown();
         let offline = self.projects_offline(cx);
-        let menu = self.overlay.local_head_menu().then(|| {
+        self.overlay.local_head_menu().then(|| {
             let on_import = (!offline).then(|| -> OnClick {
                 Box::new(cx.listener(|this, _, window, cx| {
                     cx.stop_propagation();
@@ -550,19 +603,26 @@ impl Workspace {
                 cx.notify();
             });
             local_head_menu(&org, on_import, on_away, palette)
-        });
-        let on_more = Box::new(cx.listener(|this, _, _, cx| {
+        })
+    }
+
+    /// The ⋯ that opens Import's menu.
+    fn on_import_more(&self, cx: &mut Context<Self>) -> OnClick {
+        Box::new(cx.listener(|this, _, _, cx| {
             cx.stop_propagation();
             this.toggle_overlay(Overlay::LocalHeadMenu);
             cx.notify();
-        }));
-        let offer = self.import_offer(cx).map(|count| {
+        }))
+    }
+
+    /// The one-time offer card, while it shows (`import_offer`).
+    fn render_offer_card(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let org = self.org_shown();
+        self.import_offer(cx).map(|count| {
             let on_review = Box::new(cx.listener(|this, _, window, cx| this.open_import_sheet(window, cx)));
             let on_dismiss = Box::new(cx.listener(|this, _, _, cx| this.dismiss_import_offer(cx)));
             offer_card(count, &org, on_review, on_dismiss, palette)
-        });
-        let hint = self.org_scope.projects_mode.read(cx).import_hint();
-        local_head(menu, on_more, hint, offer, palette)
+        })
     }
 
     /// A made project's line under its Gateway group (`gateway`): what did not save, and Retry.

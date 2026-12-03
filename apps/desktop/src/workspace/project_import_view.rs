@@ -2,7 +2,9 @@
 //! one-time offer card under it, the line after Not now, and the sheet (600 wide, New project's shell): a row per local
 //! project with what will happen, then each row's progress, the summary, a failed row with why and Retry. Also a made
 //! project's line under its group when a step did not save (`models/project_writes.rs`). The sidebar's parts take what
-//! they show and the listeners their clicks call; the window builds them (`sidebar_groups.rs`).
+//! they show and the listeners their clicks call; the window builds them (`sidebar_groups.rs`). Local mode (the "Local
+//! mode" page of the same design) puts the ⋯ on the Projects head and the offer at the list's foot, and greys Import
+//! with the reason.
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::input::Input;
@@ -68,19 +70,47 @@ pub(super) fn local_head(
                 .on_click(on_more),
         )
         .children(menu);
-    let hint = hint.then(|| {
-        line(
-            "import-hint",
-            Lucide::Info,
-            palette.icon,
-            "Import them later from this ⋯ menu.",
-            palette,
-        )
+    let hint = hint.then(|| import_hint("Import them later from this ⋯ menu.", palette));
+    v_flex().child(head).children(hint).children(offer).into_any_element()
+}
+
+/// The line after Not now, for six seconds: where Import went.
+fn import_hint(text: &'static str, palette: Palette) -> Stateful<Div> {
+    line("import-hint", Lucide::Info, palette.icon, text, palette)
         .debug_selector(|| "import-hint".into())
         .px(px(8.))
         .pt(px(2.))
-    });
-    v_flex().child(head).children(hint).children(offer).into_any_element()
+}
+
+/// Local mode (design `pag_efI7bKnKBTc3`, L-MENU): the Projects head's ⋯, left of its +, shown on hover, with its open
+/// `menu` (Gateway mode's `local_head_menu`).
+pub(super) fn local_projects_more(menu: Option<AnyElement>, on_more: OnClick, palette: Palette) -> AnyElement {
+    let open = menu.is_some();
+    div()
+        .relative()
+        .child(
+            small_button("projects-more", Lucide::Ellipsis, palette)
+                .debug_selector(|| "projects-more".into())
+                .size(px(28.))
+                .when(!open, |button| {
+                    button.invisible().group_hover("projects-head", |style| style.visible())
+                })
+                .when(open, |button| button.bg(palette.selected))
+                .tooltip(|window, cx| Tooltip::new(tr("More")).build(window, cx))
+                .on_click(on_more),
+        )
+        .children(menu)
+        .into_any_element()
+}
+
+/// Local mode (L-OFFER): the offer and the line after Not now (`hint`), at the foot of Projects, so no row moves. None
+/// with neither.
+pub(super) fn local_offer_foot(hint: bool, offer: Option<AnyElement>, palette: Palette) -> Option<AnyElement> {
+    let hint = hint.then(|| import_hint("Import them later from the ⋯ by Projects.", palette));
+    if hint.is_none() && offer.is_none() {
+        return None;
+    }
+    Some(v_flex().pt(px(4.)).children(hint).children(offer).into_any_element())
 }
 
 /// The head's ⋯ menu: Import into the organization, off with why while offline (`on_import` None).
@@ -238,15 +268,16 @@ pub(super) fn gap_line(
 }
 
 impl Render for ImportSheet {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = crate::pages::palette(cx);
-        self.render_sheet(palette, cx)
+        self.render_sheet(palette, window, cx)
     }
 }
 
 impl ImportSheet {
-    fn render_sheet(&self, palette: Palette, cx: &Context<Self>) -> AnyElement {
+    fn render_sheet(&self, palette: Palette, window: &mut Window, cx: &Context<Self>) -> AnyElement {
         let sheet = self;
+        let reveal = super::new_project_view::dialog_reveal(sheet.opened, cx.background_executor().now());
         let org = self.org().to_string();
         let title: SharedString = match sheet.phase {
             Phase::Finished if sheet.failed() == 0 => format!("Imported into {org}").into(),
@@ -264,35 +295,38 @@ impl ImportSheet {
             )
             .into_any_element(),
             (Load::Ready(_), Phase::Finished) if sheet.failed() == 0 => self.render_import_summary(palette),
-            (Load::Ready(_), Phase::Review) if sheet.plan.movable() == 0 => self.render_import_empty(palette),
+            (Load::Ready(_), Phase::Review) if sheet.plan.movable() == 0 => self.render_import_empty(palette, cx),
             (Load::Ready(_), _) => self.render_import_rows(palette, cx),
         };
-        let panel = v_flex()
-            .id("import-sheet-panel")
-            .child(title_row(
+        let content = [
+            title_row(
                 "import-sheet-close",
                 title,
                 !running,
                 palette,
                 cx.listener(|this, _, window, cx| this.close(window, cx)),
-            ))
-            .child(
-                div()
-                    .id("import-sheet-scroll")
-                    .overflow_y_scroll()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .px(px(24.))
-                    .pb(px(20.))
-                    .child(body),
             )
-            .child(self.render_import_footer(palette, cx));
+            .into_any_element(),
+            div()
+                .id("import-sheet-scroll")
+                .overflow_y_scroll()
+                .flex_1()
+                .min_h(px(0.))
+                .px(px(24.))
+                .pb(px(20.))
+                .child(body)
+                .into_any_element(),
+            self.render_import_footer(palette, cx),
+        ];
         dialog_shell(
             "import-sheet",
+            "import-sheet-panel",
             600.,
             palette,
+            reveal,
+            window,
             cx.listener(|this, _, window, cx| this.close(window, cx)),
-            panel,
+            content,
         )
     }
 
@@ -564,12 +598,20 @@ impl ImportSheet {
         summary.into_any_element()
     }
 
-    fn render_import_empty(&self, palette: Palette) -> AnyElement {
+    fn render_import_empty(&self, palette: Palette, cx: &Context<Self>) -> AnyElement {
         let sheet = self;
-        let mut detail = String::from("Your folders are in their projects already.");
+        // Local mode can't tell which folders are in projects: it says only why each stays.
+        let mut detail = if self.local(cx) {
+            String::new()
+        } else {
+            String::from("Your folders are in their projects already.")
+        };
         for row in &sheet.plan.rows {
             if let Outcome::Stay(why) = &row.outcome {
-                detail.push_str(&format!(" {} stays here: {why}.", row.name));
+                if !detail.is_empty() {
+                    detail.push(' ');
+                }
+                detail.push_str(&format!("{} stays here: {why}.", row.name));
             }
         }
         v_flex()
@@ -600,23 +642,34 @@ impl ImportSheet {
         let offline = self.mode.read(cx).offline();
         let ready = matches!(sheet.linked, Load::Ready(_));
         let done = sheet.runs.values().filter(|run| run.state == StepState::Done).count();
-        let note: Option<(Lucide, String)> = match sheet.phase {
-            Phase::Running => Some((
-                Lucide::LoaderCircle,
-                format!("Importing {} of {}", (done + 1).min(sheet.runs.len()), sheet.runs.len()),
-            )),
-            _ if offline => Some((
-                Lucide::CloudOff,
-                "You're offline. Import waits until Nexus reconnects.".into(),
-            )),
-            Phase::Finished if sheet.failed() > 0 => {
-                Some((Lucide::Info, format!("{done} of {} imported.", sheet.runs.len())))
-            }
-            Phase::Review if ready && sheet.plan.movable() > 0 => Some((
+        // Local mode: Import is off, with the unavailable line (`models/projects_mode.rs`).
+        let local = self
+            .local(cx)
+            .then(|| crate::projects_mode::unavailable_line(self.org()));
+        let note: Option<(Lucide, String)> = match (sheet.phase, &local) {
+            (Phase::Review, Some(reason)) if ready && sheet.plan.movable() > 0 => Some((
                 Lucide::Info,
-                "Nothing here is deleted. Each folder becomes this computer's copy of its project.".into(),
+                format!("{reason} Links to {}'s projects show once they are.", self.org()),
             )),
-            _ => None,
+            (_, Some(reason)) => Some((Lucide::Info, reason.clone())),
+            (phase, None) => match phase {
+                Phase::Running => Some((
+                    Lucide::LoaderCircle,
+                    format!("Importing {} of {}", (done + 1).min(sheet.runs.len()), sheet.runs.len()),
+                )),
+                _ if offline => Some((
+                    Lucide::CloudOff,
+                    "You're offline. Import waits until Nexus reconnects.".into(),
+                )),
+                Phase::Finished if sheet.failed() > 0 => {
+                    Some((Lucide::Info, format!("{done} of {} imported.", sheet.runs.len())))
+                }
+                Phase::Review if ready && sheet.plan.movable() > 0 => Some((
+                    Lucide::Info,
+                    "Nothing here is deleted. Each folder becomes this computer's copy of its project.".into(),
+                )),
+                _ => None,
+            },
         };
         let mut footer = h_flex()
             .px(px(24.))
@@ -690,9 +743,16 @@ impl ImportSheet {
                                 button.on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
                             }),
                     )
-                    .child(import_button(label, enabled, palette).when(enabled, |button| {
-                        button.on_click(cx.listener(|this, _, _, cx| this.run(cx)))
-                    }))
+                    .child(if local.is_some() {
+                        // Greyed as other unavailable parts are; it does nothing.
+                        import_button(label, true, palette)
+                            .opacity(super::projects_mode::UNAVAILABLE)
+                            .cursor_default()
+                    } else {
+                        import_button(label, enabled, palette).when(enabled, |button| {
+                            button.on_click(cx.listener(|this, _, _, cx| this.run(cx)))
+                        })
+                    })
             }
         };
         footer.into_any_element()

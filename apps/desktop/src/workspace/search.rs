@@ -319,7 +319,7 @@ pub(super) enum Target {
     NewIn(String),
     /// Add a folder as a project.
     AddProject,
-    /// Gateway mode's New project dialog (`new_project.rs`).
+    /// The New project dialog (`new_project.rs`).
     NewProject,
     /// Pin (true) or unpin a project, by its id.
     PinProject(String, bool),
@@ -707,10 +707,10 @@ impl Workspace {
         }
     }
 
-    /// Gateway mode's New project, from any view; Local mode keeps its palette as it was. Offline it says why, and the
-    /// dialog it opens keeps Create off.
-    fn new_project_rows(&self, cx: &App) -> Vec<Row> {
-        if !self.org_scope.projects_mode.read(cx).mode().gateway() {
+    /// New project, from any view, in both modes: the same dialog. Offline in Gateway mode it says why, and the dialog
+    /// it opens keeps Create off. Local mode lists it once signed in, as the "+" menu does.
+    pub(super) fn new_project_rows(&self, cx: &App) -> Vec<Row> {
+        if !self.org_scope.projects_mode.read(cx).mode().gateway() && self.account_gateway().is_none() {
             return Vec::new();
         }
         let sub = if self.projects_offline(cx) {
