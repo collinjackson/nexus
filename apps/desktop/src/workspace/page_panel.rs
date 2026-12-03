@@ -1,5 +1,5 @@
 //! The open page, as the Nexus app's (`ui/src/components/nexus-ui/pages/page-panel.tsx`): an artifact or a Nexus
-//! Page under a header (`page_header.rs`) with its title menu, Share, full view, and close. It shows in the Workbench's Artifacts
+//! Page under a header (`page_header.rs`) with its artifact switcher, versions, Share, actions and full view. It shows in the Workbench's Artifacts
 //! tab (`side_pane.rs`) on every screen, Chat included. A page is a [`WebView`], so it draws inside this
 //! window like any other element; a shared chat is its Markdown, drawn natively.
 //!
@@ -23,6 +23,7 @@ use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::glass::FloatingGround;
 use super::page_canvas::{self, Ask, Kind, Message};
 use super::page_comment_anchors::Anchor;
 use super::page_comments::{self as comments_rail, PageCommentsRail, RailEvent};
@@ -253,6 +254,16 @@ impl Workspace {
     /// Close every kept page: they are another sign-in's.
     pub(super) fn drop_kept_pages(&mut self) {
         self.kept_pages.clear();
+        self.page_versions.clear();
+    }
+
+    /// Note the version `key` (`page@version`) names as one the stepper can reach.
+    fn saw_page_version(&mut self, key: Option<&str>) {
+        if let Some((page, version)) = key.and_then(|key| key.rsplit_once('@'))
+            && let Ok(version) = version.parse()
+        {
+            self.page_versions.saw(page, version);
+        }
     }
 
     /// Show the kept page `key` (`page@version`) again, in place of the shown one. False when none is kept.
@@ -262,6 +273,7 @@ impl Workspace {
             return false;
         };
         let KeptPage { mut panel, .. } = self.kept_pages.remove(at);
+        self.saw_page_version(Some(key));
         self.keep_shown_page(cx);
         if let Some(block) = self.page_opening.take() {
             panel.block = Some(block);
@@ -315,6 +327,7 @@ impl Workspace {
             },
             auto: std::mem::take(&mut self.page_opening_auto),
         };
+        self.saw_page_version(frame.version_key.as_deref());
         let (view, loading, title) = self.page_view(&source, window, cx);
         let link = (!frame.path.is_empty()).then(|| format!("{}{}", self.gateway.site_url(), frame.path));
         let comments = page_id
@@ -788,6 +801,26 @@ impl Workspace {
         self.page.as_ref()?.link.as_deref()
     }
 
+    /// The open page's id, when Gateway named it.
+    pub(super) fn page_id(&self) -> Option<&str> {
+        self.page.as_ref()?.page_id.as_deref()
+    }
+
+    /// The version of the open page on screen, when Gateway named it.
+    pub(super) fn page_shown_version(&self) -> Option<u32> {
+        shown_version(self.page.as_ref()?.version_key.as_deref())
+    }
+
+    /// Load the open page again, as it is now: the ⋯ menu's Reload.
+    pub(super) fn reload_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.load_page_again(window, cx);
+    }
+
+    /// Whether the open page can load again: a shared chat, drawn here, cannot.
+    pub(super) fn page_reloads(&self) -> bool {
+        self.page.as_ref().is_some_and(|panel| panel.source.is_some())
+    }
+
     /// Whether someone else can open the open page: Share then reads Shared.
     pub(super) fn page_shared(&self) -> bool {
         self.page.as_ref().is_some_and(|panel| panel.shared)
@@ -999,6 +1032,8 @@ impl Workspace {
                 )
                 .into_any_element();
         }
+        // The drawer floats over the page: it takes the mouse, so a click in its field does not also reach the page and
+        // give the page the keys, and it has the floating ground, so the page does not read through it.
         div()
             .relative()
             .flex_1()
@@ -1008,14 +1043,17 @@ impl Workspace {
             .child(page)
             .child(
                 div()
+                    .debug_selector(|| "page-comments-drawer".into())
                     .absolute()
                     .top_0()
                     .bottom_0()
                     .right_0()
                     .w(px(comments_rail::DRAWER_WIDTH.min(pane_width)))
+                    .occlude()
+                    .floating_ground(0., palette.menu, false, &palette)
                     .border_l_1()
                     .border_color(palette.border)
-                    .shadow_lg()
+                    .shadow(palette.pop_drop())
                     .child(rail.clone()),
             )
             .into_any_element()
@@ -1056,11 +1094,16 @@ impl Workspace {
                     .is_some_and(|(rail, _)| rail.read(cx).available());
                 // Under the selection's end, as the design's selection menu: the page's pixels are the view's.
                 let comment = panel.selection.as_ref().filter(|_| commentable).map(|(_, (x, y))| {
-                    div().absolute().left(px((x - 40.).max(8.))).top(px(y + 6.)).child(
-                        ui::primary_button("page-selection-comment", "Comment", palette)
-                            .shadow_md()
-                            .on_click(cx.listener(|this, _, window, cx| this.comment_on_selection(window, cx))),
-                    )
+                    div()
+                        .absolute()
+                        .left(px((x - 40.).max(8.)))
+                        .top(px(y + 6.))
+                        .occlude()
+                        .child(
+                            ui::primary_button("page-selection-comment", "Comment", palette)
+                                .shadow_md()
+                                .on_click(cx.listener(|this, _, window, cx| this.comment_on_selection(window, cx))),
+                        )
                 });
                 div()
                     .relative()
@@ -1197,3 +1240,7 @@ mod load_tests {
 #[cfg(test)]
 #[path = "page_retry_tests.rs"]
 mod retry_tests;
+
+#[cfg(test)]
+#[path = "page_comments_e2e_tests.rs"]
+mod comments_e2e_tests;
