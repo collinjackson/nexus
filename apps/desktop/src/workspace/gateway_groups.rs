@@ -17,6 +17,7 @@ use crate::models::project_store::{ProjectSummary, folder_owner, owner_of};
 use crate::models::projects_mode::ProjectsMode;
 use crate::project_groups::Groups;
 
+use super::cloud_default::{InProject, cloud_repo};
 use super::repo_groups::RepoGroup;
 
 /// The prefix of a Gateway project's group id and order key: `gw:<id>`, never a Code project's id.
@@ -79,6 +80,28 @@ impl<'a> GatewayGroups<'a> {
             .map(|(owner, _)| owner)
             .filter(|owner| !self.groups.gateway_hidden(&owner.id))
             .map(|owner| owner.id.clone())
+    }
+
+    /// The Gateway project of this computer's project `local`, or Gateway project `gateway`, for New session's cloud
+    /// default (`cloud_default.rs`). None when it is not a shown Gateway project.
+    pub(super) fn in_project(&self, local: Option<&str>, gateway: Option<&str>) -> Option<InProject> {
+        let id = match gateway {
+            Some(id) => id.to_string(),
+            None => {
+                let project = self
+                    .projects
+                    .iter()
+                    .find(|project| Some(project.id.as_str()) == local)?;
+                self.owner(project)?
+            }
+        };
+        let summary = self.shown().into_iter().find(|project| project.id == id)?;
+        Some(InProject {
+            name: self.mode.name_of(summary),
+            repo: summary.repos.first().and_then(|repo| cloud_repo(&repo.key)),
+            keys: summary.repos.iter().map(|repo| repo.key.to_lowercase()).collect(),
+            id,
+        })
     }
 
     /// For a session in a Gateway group: whether it runs on this computer. None outside a Gateway group, where the

@@ -11,7 +11,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use serde_json::json;
 
 use super::Workspace;
-use super::cloud_default::{RunDefault, Why};
+use super::cloud_default::{InProject, RunDefault, Why};
 use crate::cloud::CloudRepo;
 use crate::code::CodeProject;
 use crate::projects_mode::Mode;
@@ -28,7 +28,7 @@ fn window(
 ) {
     let (workspace, backend, cx) = fixture(cx);
     workspace.update_in(cx, |workspace, window, cx| {
-        let projects_mode = workspace.projects_mode.clone();
+        let projects_mode = workspace.org_scope.projects_mode.clone();
         let follow = cx.observe_in(&projects_mode, window, |this, _, window, cx| {
             this.follow_cloud_default(window, cx)
         });
@@ -88,6 +88,12 @@ fn project_start(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> O
     })
 }
 
+/// Where a new session in `project` runs when nobody picked, as the window sees it.
+fn run_default(workspace: &Workspace, project: &InProject, cx: &gpui_kit::App) -> RunDefault {
+    let mode = workspace.org_scope.projects_mode.read(cx);
+    super::cloud_default::run_default(project, mode, &workspace.groups.groups)
+}
+
 fn chip(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
     workspace.read_with(cx, |workspace, cx| {
         workspace.default_chip(cx).map(|chip| chip.to_string())
@@ -140,8 +146,12 @@ fn each_status_but_ready_runs_here(cx: &mut TestAppContext) {
         assert_eq!(project_start(&workspace, cx), None);
         workspace.read_with(cx, |workspace, cx| {
             let project = workspace.cloud_ui.project.clone().expect("in the project");
-            assert_eq!(workspace.cloud_default(&project, cx), RunDefault::Here(why), "{state}");
-            let row = workspace.default_row_for_tests(cx).expect("the project's row");
+            assert_eq!(run_default(workspace, &project, cx), RunDefault::Here(why), "{state}");
+            let mode = workspace.org_scope.projects_mode.read(cx);
+            let row = workspace
+                .cloud_ui
+                .default_row(mode, &workspace.groups.groups)
+                .expect("the project's row");
             assert!(row.1.is_some(), "{state}: the row is greyed with why");
         });
     }
@@ -214,7 +224,7 @@ fn a_pick_is_kept_only_when_it_changes_the_default(cx: &mut TestAppContext) {
     assert!(!on_cloud(&workspace, cx), "the kept pick holds");
     workspace.read_with(cx, |workspace, cx| {
         let project = workspace.cloud_ui.project.clone().expect("in the project");
-        assert_eq!(workspace.cloud_default(&project, cx), RunDefault::Here(Why::Kept));
+        assert_eq!(run_default(workspace, &project, cx), RunDefault::Here(Why::Kept));
     });
     // The project's row brings the default back, and the kept pick goes.
     workspace.update_in(cx, |workspace, window, cx| workspace.pick_project_default(window, cx));
