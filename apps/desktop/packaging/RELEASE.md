@@ -19,12 +19,10 @@ the stable keys in `NEXUS_UPDATER_STABLE_PUBKEY`. No path installs an older vers
 ## Cut a beta
 
 1. Make sure the commit is on `main` and its checks are green.
-2. Push a tag `v<x.y.z>-beta.<N>` on that commit. A tag ruleset limits who can push it. Or ask for it: "Run workflow"
-   on `release.yml` with `beta` and that commit's `sha`. The run creates the tag after the approval in step 4.
-3. A second person approves the `release` environment for the Linux and Windows builds, which read only
-   `BRAND_ASSETS_KEY` to package Nexus's icons. The workflow builds the app and the Nexus host.
-4. A second person approves the `release` environment again, for the `release` job. The person who pushed the tag
-   cannot approve.
+2. Push a tag `v<x.y.z>-beta.<N>` on that commit. A tag ruleset stops anyone from moving or deleting it. Or ask for
+   it: "Run workflow" on `release.yml` with `beta` and that commit's `sha`. The run creates the tag in step 4.
+3. The workflow builds the app and the Nexus host.
+4. The `release` job runs in the `release` environment, with no approval.
 5. The workflow signs every file, uploads the version's folder, creates the GitHub prerelease, and then moves the
    beta feed. Installed betas see the new version within a minute.
 
@@ -42,10 +40,10 @@ signed or published.
 
 1. On `main`, set `version` in `apps/desktop/Cargo.toml` to the new version, newer than `desktop/stable/latest.json`.
 2. Push a tag `v<x.y.z>` with that version on that commit. The `plan` job refuses a tag that does not match. Or ask
-   for it: "Run workflow" on `release.yml` with `stable`. The run creates the tag after the approval.
-3. As for a beta: a second person approves `release`. It publishes `desktop/stable/<version>/`, the GitHub release, and
-   then moves `desktop/stable/latest.json`, which installed stable builds, the one-line installers and the AUR package
-   read.
+   for it: "Run workflow" on `release.yml` with `stable`. The run creates the tag in its `release` job.
+3. As for a beta, nothing waits for an approval. The `release` job publishes
+   `desktop/stable/<version>/`, the GitHub release, and then moves `desktop/stable/latest.json`, which installed stable
+   builds, the one-line installers and the AUR package read.
 4. Raise `version` in `apps/desktop/Cargo.toml` on `main` to the next patch, in a pull request. Until it merges, an
    internal build sorts below the stable that just shipped.
 
@@ -59,14 +57,14 @@ forward and only over the generation it read, so neither can take it back, but a
 
 ## Release on request
 
-"Run workflow" on `release.yml`, from `main`, starts a run with no tag. Anyone with write access to this repository
-can use it. [ON-DEMAND-RELEASE.md](ON-DEMAND-RELEASE.md) has the design and the settings each part needs.
+"Run workflow" on `release.yml`, from `main`, starts a run with no tag. Anyone in the team `eng` can use it, with write
+access to this repository. [ON-DEMAND-RELEASE.md](ON-DEMAND-RELEASE.md) has the design and the settings each part needs.
 
 | Channel | What a request does |
 | --- | --- |
-| `internal` | Builds `<version>-internal.<run number>` and publishes `desktop/internal/`, for Nexus staff. No second person, no tag, no GitHub release. Off until the repository variable `DESKTOP_INTERNAL_RELEASES` is `true`. |
+| `internal` | Builds `<version>-internal.<run number>` and publishes `desktop/internal/`, for Nexus staff. No tag, no GitHub release. Off until the repository variable `DESKTOP_INTERNAL_RELEASES` is `true`. |
 | `rehearsal` | Builds `0.0.0-test.<run number>` with no environment and no secret. It publishes nothing and keeps the `rehearsal` artifact. |
-| `beta`, `stable` | Builds `<version>-beta.<next N>` or the app's version, as the tag would. A second person approves `release`, then the `release` job creates the tag and publishes. The two settings it needs are in ON-DEMAND-RELEASE.md, "Settings". |
+| `beta`, `stable` | Builds `<version>-beta.<next N>` or the app's version, as the tag would. The `release` job runs in `release`, with no approval, then creates the tag and publishes. |
 
 `sha` is a commit on `main` whose `desktop` run on `main` is green. Leave it empty for the newest such commit.
 `dry_run` runs the `plan` job alone: its summary says the commit, the version and the channel, and nothing is built.
@@ -95,7 +93,7 @@ When a release is bad, stop its spread: point the channel's feed back at an olde
 
 1. "Run workflow" on `release.yml`, from `main`, with the channel and `move_back_to` set to the version, such as
    `0.11.3`. Set `dry_run` first to see the plan. `sha` is not used.
-2. For beta and stable, a reviewer of `release` who did not ask approves. Internal moves at once.
+2. The `move-back` job runs in the channel's environment, with no approval.
 3. The `move-back` job runs `packaging/move-feed-back.sh`. It checks that the version's folder is complete
    (`SHA256SUMS`), that its `latest.json` names that version, and that the feed is after it. Then it copies that
    `latest.json` over the feed, only over the generation it read.
@@ -104,8 +102,8 @@ An installed build never installs an older version. People who took the bad vers
 revert on `main`, set the next version, and release it. The bad version's folder stays, so that number is never
 published again.
 
-The job has its own concurrency group, so it never cancels a release that waits for its reviewer. If a release moves
-the feed between the read and the write, the write fails and the feed stays where the release put it.
+The job has its own concurrency group, so it never replaces a release that waits in the release group. If a release
+moves the feed between the read and the write, the write fails and the feed stays where the release put it.
 
 ## Rehearse
 
@@ -125,7 +123,7 @@ the live keys once they are set. Their version, `0.0.0-test.<N>`, passes as an u
 ## What the release needs
 
 The `release` environment holds every secret. Only the `release` job reads them, except `BRAND_ASSETS_KEY`, which a
-publishing run's Linux and Windows builds read too.
+publishing run's Linux and Windows builds read too. `release` has no reviewer, so a release waits for no approval.
 
 | Name | Kind | What it is |
 | --- | --- | --- |
