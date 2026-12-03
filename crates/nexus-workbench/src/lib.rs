@@ -107,6 +107,7 @@ pub mod project_defaults;
 pub mod project_files;
 pub mod project_links;
 pub mod project_lookup;
+mod project_place;
 pub mod prompt_cache;
 pub mod prompt_stash;
 pub mod provider;
@@ -4893,7 +4894,7 @@ impl Workbench {
         // line, which `claude.cmd` can't be started with. Inline only when the file can't be written (a full disk).
         let agent_harness = harness::harness(record.summary.agent);
         let config = self.config();
-        let prompt = match (agent_harness.instructions(), &config.memory) {
+        let memory = match (agent_harness.instructions(), &config.memory) {
             (harness::Instructions::All { .. }, Some(store)) => {
                 let guidance = agent_harness.app_tools().offered().then(|| {
                     nexus_agent_memory::tools::launch_guidance(
@@ -4902,7 +4903,7 @@ impl Workbench {
                     )
                 });
                 match store.instructions(Path::new(&folder), guidance.as_deref()) {
-                    Ok(memory) if !memory.is_empty() => Some(format!("{}\n\n{memory}", driver::instructions())),
+                    Ok(memory) if !memory.is_empty() => Some(memory),
                     Ok(_) => None,
                     Err(error) => {
                         eprintln!("nexus-workbench: could not load shared memory: {error}");
@@ -4912,22 +4913,38 @@ impl Workbench {
             }
             _ => None,
         };
-        // The project's own instructions, when Claude Code won't load them itself, go after the shared memory too.
-        let prompt = match (prompt, trust.instructions.as_deref()) {
-            (Some(prompt), Some(project)) => Some(format!("{prompt}\n\n{project}")),
-            (prompt, _) => prompt,
+        // A folder that is no repository but holds the project's repositories: the agent is told what it has
+        // (project_place.rs). Then the project's own instructions, when Claude Code won't load them itself.
+        let place = matches!(agent_harness.instructions(), harness::Instructions::All { .. })
+            .then(|| project_place::note(&project.name, &cwd))
+            .flatten();
+        let after: Vec<&str> = [place.as_deref(), trust.instructions.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect();
+        let after = (!after.is_empty()).then(|| after.join("\n\n"));
+        let prompt = match (&memory, &after) {
+            (None, None) => None,
+            _ => Some(
+                [Some(driver::instructions()), memory.clone(), after.clone()]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join("\n\n"),
+            ),
         };
         let instructions = if matches!(agent_harness.instructions(), harness::Instructions::All { file: true }) {
             let dir = config
                 .instructions
                 .unwrap_or_else(|| std::env::temp_dir().join("nexus-workbench"));
-            match &prompt {
-                Some(text) => config
+            // Shared memory's prompts are kept with it, so turning memory off deletes them.
+            match (&prompt, &memory) {
+                (Some(text), Some(_)) => config
                     .memory
                     .as_ref()
-                    .expect("prompt has a memory store")
+                    .expect("shared memory came from a memory store")
                     .prompt_file(text),
-                None => driver::instructions_file_with(&dir, trust.instructions.as_deref()),
+                _ => driver::instructions_file_with(&dir, after.as_deref()),
             }
             .inspect_err(|error| {
                 eprintln!(
