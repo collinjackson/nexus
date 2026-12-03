@@ -205,6 +205,10 @@ impl Harness for Grok {
         )
     }
 
+    fn no_auto_reason(&self) -> Option<&'static str> {
+        None
+    }
+
     fn offered_modes(&self) -> &'static [PermissionMode] {
         &[PermissionMode::Default, PermissionMode::Plan, PermissionMode::Auto]
     }
