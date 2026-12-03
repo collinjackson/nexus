@@ -327,7 +327,7 @@ fn recorded_turns_stream_ask_and_end_with_their_tokens() {
         .unwrap_or_default();
     assert_eq!(append, crate::harness::antigravity::instructions());
     // agy forwards no tool answer to the app: it prints the page's link, which the app shows as a card.
-    assert!(append.contains("`View it:`") && !append.contains("there is no viewer link to print"));
+    assert!(append.contains("`View it:`") && !append.contains("you need not print its link"));
     assert_ne!(append, crate::driver::session_tool_instructions());
     for missing in ["terminal_run", "structured user-input tool"] {
         assert!(!append.contains(missing), "agy is told about {missing}");
@@ -982,7 +982,7 @@ fn allow_picks_always_only_when_the_person_did() {
 
 /// The picker's row for `agy models`' `gemini-4-hydrogen-xhigh` is `gemini-4-hydrogen` at Extra high: the model and
 /// the level as agy's session names them, set as it opens, before the first turn. Nothing goes on agy's command
-/// line. The level goes once agy has taken the model: only Hydrogen offers xhigh, and agy answers out of order.
+/// line. The level goes once agy has taken the model because agy can answer out of order.
 #[test]
 fn picked_model_and_level_are_set_as_the_conversation_opens() {
     let mut acp = antigravity(&Start {
@@ -1078,9 +1078,12 @@ fn settings_apply_as_the_conversation_opens_and_after() {
         &json!({ "jsonrpc": "2.0", "id": messages[3]["id"], "error": { "code": -32602, "message": "no such level" } })
             .to_string(),
     );
-    assert!(
-        matches!(&refused[..], [Out::Event(WbEvent::Notice { text }), Out::Reply(_)] if text.contains("thinking level"))
-    );
+    let notice = "Antigravity did not take this session's thinking level: \
+                  Antigravity thinks at low, medium, high or extra high. This session uses its default.";
+    assert!(matches!(
+        &refused[..],
+        [Out::Event(WbEvent::Notice { text }), Out::Reply(_)] if text == notice
+    ));
     assert_eq!(methods(&refused), ["session/prompt"]);
 
     // A model counts once agy takes it.
@@ -1830,6 +1833,7 @@ fn full_access_on_a_conversation_left_in_agys_auto_is_set_to_accept_edits() {
 }
 
 mod cursor;
+mod opencode;
 
 /// OpenCode on Nexus's route asks for no sign-in of its own: a sign-in error on a `nexus/` model is Gateway's refusal,
 /// and its advice is not `opencode auth login`. A model of its own provider keeps the sign-in advice.
