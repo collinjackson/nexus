@@ -156,6 +156,8 @@ pub(super) struct CodeView {
     pub forking: Option<i64>,
     /// The message under the pointer, the person's or a linked session's: its actions show.
     pub(super) hovered_message: Option<i64>,
+    /// The row of a batch of subsession results under the pointer (the message's seq, the child): its Open fades in.
+    pub(super) hovered_result: Option<(i64, usize)>,
     /// The row under the pointer and the turn it belongs to: a turn's footer actions show while any row of its answer
     /// is hovered, not only the footer.
     hovered_turn: Option<(usize, i64)>,
@@ -267,6 +269,7 @@ impl CodeView {
             copied: None,
             forking: None,
             hovered_message: None,
+            hovered_result: None,
             hovered_turn: None,
             message_actions: Default::default(),
             copied_reset: None,
