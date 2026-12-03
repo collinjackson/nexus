@@ -8,12 +8,13 @@
 #                       and the stable publisher's account: until then a stable tag stops before anything is signed.
 #   v0.0.0-test.<N>     a rehearsal: builds, signs with what the environment holds, publishes nothing.
 #
-# Who can release: a tag ruleset limits who pushes `v*` tags, and the `release` environment holds every secret and
-# waits for a reviewer who is not the person who pushed the tag. The `plan` and `host` jobs read no secret, so a pushed
-# tag builds nothing signed until a second person approves `release`. In a publishing run, the Linux and Windows builds
-# run in `release` too, for one secret only: BRAND_ASSETS_KEY, the read-only deploy key of the private
-# nexus-xyz/nexus-brand, which holds Nexus's app icons (the tree carries them too, TRADEMARKS.md). The reviewer
-# approves those builds first, then `release`. A rehearsal builds with the tree's icons and reads no secret to build.
+# Who can release: anyone in the team `eng`, which has write access, asks or pushes a `v*` tag. Nothing waits for an
+# approval: `release` has no reviewer. The controls are the code and the checks: a run builds only a commit on main with
+# a green `desktop` run, and only the `release` job reads the signing secrets in `release`. The `plan` and `host` jobs
+# read no secret. In a publishing run, the Linux and Windows builds run in the channel's environment too, for one
+# secret only: BRAND_ASSETS_KEY, the read-only deploy key of the private nexus-xyz/nexus-brand, which holds Nexus's app
+# icons (the tree carries them too, TRADEMARKS.md). A rehearsal builds with the tree's icons and reads no secret to
+# build.
 #
 # What a release publishes, in this order:
 #   1. `<folder>/<version>/` on the downloads bucket: the packages, the hosts, each file's `.sig`, that version's own
@@ -29,24 +30,24 @@
 # the workflow before the secrets exist, and the environment, the keys and the signing after a change here.
 #
 # A request (apps/desktop/packaging/ON-DEMAND-RELEASE.md): "Run workflow" on main, with no tag and no admin right.
-#   internal    `<app version>-internal.<run number>`, for Nexus staff: `desktop/internal/`. It needs no second person:
-#               its secrets are in the environment `release-internal`, which has no reviewer and its own publisher.
+#   internal    `<app version>-internal.<run number>`, for Nexus staff: `desktop/internal/`. Its secrets
+#               are in the environment `release-internal`, which has no reviewer and its own publisher.
 #               It has no tag and no GitHub release. Off until the repository variable DESKTOP_INTERNAL_RELEASES is
 #               `true`.
 #   rehearsal   as a `v0.0.0-test.<N>` tag, with no environment: it reads no secret and publishes nothing.
 #   beta        `<app version>-beta.<next N>`, as its tag would: `desktop-oss/beta/`, in `release`.
 #   stable      the app version, as its tag would: `desktop/stable/`, in `release`.
-#               A second person approves `release`, then the `release` job creates the tag `v<version>` on the
-#               commit, before it uploads anything. The workflow's own token creates it, so the tag starts no
-#               second run. A tag pushed by hand still works as before.
+#               The `release` job creates the tag `v<version>` on the commit, before it uploads anything. The
+#               workflow's own token creates it, so the tag starts no second run. A tag pushed by hand still works as
+#               before.
 # A move back: `move_back_to` names an older published version of internal, beta or stable, and the `move-back` job
-# points that channel's feed at it (apps/desktop/packaging/move-feed-back.sh). It builds nothing. Beta and stable wait
-# for a second person in `release`; internal runs in `release-internal`. Installed builds never install an older
+# points that channel's feed at it (apps/desktop/packaging/move-feed-back.sh). It builds nothing and waits for no
+# approval: beta and stable run in `release`, internal in `release-internal`. Installed builds never install an older
 # version: people who updated already stay until a newer release, and the others stay on the version it names.
 # `dry_run` runs `plan` alone: it says who asked, which commit and which version, and builds nothing. The commit is
 # on main and its `desktop` run there is green; empty takes the newest such commit.
-# Who may ask: anyone with write access to this repository, which is what GitHub asks for "Run workflow". A request
-# builds only a commit that a pull request merged, and stable keeps the second person of `release`.
+# Who may ask: anyone in `eng`, with write access to this repository, which is what GitHub asks for "Run workflow". A
+# request builds only a commit that a pull request merged, and waits for no approval.
 # The schedule is the daily internal build. It builds only when main has a green commit newer than the last internal
 # build, and it does nothing while DESKTOP_INTERNAL_RELEASES is not `true`.
 #
@@ -64,7 +65,7 @@ on:
   workflow_dispatch:
     inputs:
       channel:
-        description: internal (Nexus staff), rehearsal (publishes nothing), beta or stable (a second person approves).
+        description: internal (Nexus staff), rehearsal (publishes nothing), beta or stable (in the release environment).
         type: choice
         options: [internal, rehearsal, beta, stable]
         default: internal
@@ -130,8 +131,8 @@ jobs:
       build: ${{ github.event_name == 'push' && 'true' || steps.request.outputs.build }}
       # `true` runs the `move-back` job instead of a build.
       move_back: ${{ steps.request.outputs.move_back }}
-      # The release's tag: the pushed tag, or the one a beta or stable request creates after its approval. Empty for an
-      # internal build and a requested rehearsal.
+      # The release's tag: the pushed tag, or the one a beta or stable request creates in its `release` job. Empty for
+      # an internal build and a requested rehearsal.
       tag: ${{ github.event_name == 'push' && github.ref_name || steps.request.outputs.tag }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -211,7 +212,7 @@ jobs:
 
       # An internal request publishes only once a person turned the channel on. GitHub creates a missing environment
       # the first time a job names it, so `release-internal` is named only after this passes. Beta and stable need no
-      # switch: they wait in `release` for a second person, as a tag does.
+      # switch: they run in `release`, as a tag does.
       - name: The channel takes requests
         if: github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.channel == 'internal'
         env:
@@ -258,7 +259,6 @@ jobs:
             [[ "$MOVE_BACK" =~ $pattern ]] || stop "move_back_to \"$MOVE_BACK\" is not a $CHANNEL_INPUT version."
             move=true
             note="The feed moves once the job enters \`$environment\`."
-            [[ "$environment" == release ]] && note="A reviewer of \`release\` who did not ask approves, then the feed moves."
             if [[ "$DRY_RUN" == true ]]; then
               move=false environment='' note="Dry run: the feed does not move."
             fi
@@ -331,7 +331,7 @@ jobs:
           if [[ "$DRY_RUN" == true ]]; then
             build=false publish=false environment=''
             note="Dry run: nothing is built."
-            [[ -z "$tag" ]] || note="Dry run: nothing is built. A real run waits for a reviewer of \`release\`, then creates the tag $tag."
+            [[ -z "$tag" ]] || note="Dry run: nothing is built. A real run creates the tag $tag in its \`release\` job."
           fi
 
           # The daily build: only a commit newer than the last internal build's. That build left a deployment on its
@@ -553,7 +553,7 @@ jobs:
 
   # Moves a feed back to an older published version. It builds and signs nothing: the version's own manifest, which its
   # release wrote, becomes the feed, over the generation the script read. Its own concurrency group, so it never
-  # cancels a release that waits for its reviewer; the generation match keeps the two from overwriting each other.
+  # replaces a release that waits in the release group; the generation match keeps the two from overwriting each other.
   move-back:
     needs: plan
     if: needs.plan.outputs.move_back == 'true'
@@ -655,8 +655,8 @@ jobs:
             echo "::warning title=No Slack notice::Slack did not take the notice (${error:-no answer}). The release is not affected."
           fi
 
-  # Signs and publishes. The only job that reads a secret, and it waits for the `release` environment's reviewer.
-  # It runs on macOS because Apple's signing tools do. Each step gets only the secrets it names.
+  # Signs and publishes. The only job that reads a signing secret. It runs on macOS because Apple's signing tools do.
+  # Each step gets only the secrets it names.
   release:
     needs: [plan, build, host]
     runs-on: macos-26
@@ -1067,9 +1067,9 @@ jobs:
           [[ "$at" == 0 ]] || version="$(version_at "$PREFIX/latest.json" "$at")"
           echo "- Signed in as the $CHANNEL publisher; $FOLDER/latest.json is at $version. Nothing was written." >> "$GITHUB_STEP_SUMMARY"
 
-      # A beta or stable request: its tag, made only now that a second person approved `release`, and before anything
-      # is uploaded. The workflow's own token makes it, which starts no `push` run. The ruleset "release tags" must let
-      # the workflow create `v*` tags (apps/desktop/packaging/ON-DEMAND-RELEASE.md, "Tags").
+      # A beta or stable request: its tag, made in this job, after the builds and before anything is uploaded. The
+      # workflow's own token makes it, which starts no `push` run. The ruleset "release tags" must let the workflow
+      # create `v*` tags (apps/desktop/packaging/ON-DEMAND-RELEASE.md, "Tags").
       - name: Create the tag
         if: needs.plan.outputs.publish == 'true' && needs.plan.outputs.candidate != '' && needs.plan.outputs.tag != ''
         env:
@@ -1216,8 +1216,8 @@ jobs:
           record || echo "::warning title=Internal build not recorded::$VERSION is published, but its deployment record failed. The next daily build may build $COMMIT again."
 
       # One notice per publishing run. It is this job's last step because this job is already in the environment: a job
-      # of its own there would wait for one more approval. A run that fails before this job posts nothing; its page
-      # shows the failure. A Slack failure is a warning: the notice never fails the release.
+      # of its own there would wait again if the environment had a reviewer. A run that fails before this job posts
+      # nothing; its page shows the failure. A Slack failure is a warning: the notice never fails the release.
       - name: Post the release notice to Slack
         if: ${{ !cancelled() && needs.plan.outputs.publish == 'true' }}
         continue-on-error: true
