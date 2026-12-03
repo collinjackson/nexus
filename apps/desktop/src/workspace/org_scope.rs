@@ -423,6 +423,7 @@ impl Workspace {
                 this.open_new_code_in(row.clone(), window, cx);
                 let prompt = prompt.clone();
                 this.composer
+                    .text
                     .update(cx, |state, cx| state.set_value(prompt, window, cx));
             }
         });
