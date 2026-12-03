@@ -41,6 +41,7 @@ mod code_jump;
 mod code_media;
 mod code_pages;
 mod code_recovery;
+mod controlled_from;
 mod gateway_chat;
 mod gateway_groups;
 mod gateway_rows;
@@ -4203,6 +4204,7 @@ impl Render for Workspace {
         // Also follows the plan book and its freshness, which change without notifying the Workspace.
         if matches!(self.view, View::Code(_) | View::NewCode) {
             self.probe_plans(cx);
+            self.probe_controlled_from(cx);
         }
         if self.panel {
             if due {
