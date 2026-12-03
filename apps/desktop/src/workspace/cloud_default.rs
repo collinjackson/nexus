@@ -123,7 +123,9 @@ impl Workspace {
         self.cloud_ui.run_picked = false;
         if let Some(project) = &project {
             let id = project.id.clone();
-            self.org_scope.projects_mode.update(cx, |mode, cx| mode.read_status(&id, cx));
+            self.org_scope
+                .projects_mode
+                .update(cx, |mode, cx| mode.read_status(&id, cx));
         }
         self.cloud_ui.project = project;
         self.follow_cloud_default(window, cx);
