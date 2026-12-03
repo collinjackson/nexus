@@ -190,6 +190,7 @@ pub(super) struct Dock {
     /// The plan bar above the composer shows its whole list.
     todos_open: bool,
     pub(super) menu: Option<Menu>,
+    update_refusal: Option<SharedString>,
     /// The agent's request for a secret (`secret_card.rs`).
     pub(super) secret: super::secret_card::SecretCard,
     /// The keys that answer a tool approval (`approval_keys.rs`).
@@ -262,6 +263,7 @@ impl Dock {
             plan: None,
             todos_open: false,
             menu: None,
+            update_refusal: None,
             secret,
             keys: super::approval_keys::ApprovalKeys::new(cx),
             _subscriptions: subscriptions,
@@ -1108,17 +1110,68 @@ impl Workspace {
         mode: Option<PermissionMode>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(id) = self.code_session().map(|session| session.id.clone())
-            && let Some(runs) = self.runs(&id)
+        if let Some(session) = self.code_session()
+            && let Some(runs) = self.runs(&session.id)
         {
-            if let Some(session) = self.code_session() {
-                let values = session.picker_values();
-                let agent = session.agent;
-                let pair = (model.is_some() || effort.is_some())
-                    .then(|| (model.clone().unwrap_or(values.model), effort.unwrap_or(values.effort)));
-                self.remember_session_pick(agent, pair, mode);
-            }
-            runs.update(id, model, effort, mode);
+            let id = session.id.clone();
+            let values = session.picker_values();
+            let agent = session.agent;
+            let next = match (&model, effort) {
+                (Some(model), None) => effort::effort_after_model_change(
+                    agent,
+                    &self.agent_catalog(agent),
+                    model.as_deref(),
+                    effort::ModelEffort::for_session(session.parent.as_deref(), values.effort),
+                ),
+                (_, explicit) => explicit.unwrap_or(values.effort),
+            };
+            let pair = (model.is_some() || effort.is_some()).then(|| (model.clone().unwrap_or(values.model), next));
+            let effort = effort.or_else(|| {
+                model.as_ref().and_then(|_| {
+                    effort::model_effort_update(
+                        next,
+                        effort::EffortState {
+                            confirmed: session.effort,
+                            shown: values.effort,
+                        },
+                    )
+                })
+            });
+            let org = self.session_pick_org();
+            let pick = self.code_form.start_session_pick(agent, pair, mode);
+            let answer = runs.update(id.clone(), model, effort, mode);
+            cx.spawn(async move |this, cx| {
+                let answer = answer.await.unwrap_or_else(|_| {
+                    Err("The settings update answer was lost. Check the current settings before retrying.".into())
+                });
+                if let Err(error) = this.update(cx, |this, cx| {
+                    if let View::Code(view) = &mut this.view
+                        && view.id == id
+                    {
+                        match &answer {
+                            Ok(_) => {
+                                let refusal = view.dock.update_refusal.take();
+                                if this.composer_note == refusal {
+                                    this.composer_note = None;
+                                }
+                            }
+                            Err(error) => {
+                                let note: SharedString = crate::machine_view::plain_error(error).into();
+                                view.dock.update_refusal = Some(note.clone());
+                                this.composer_note = Some(note);
+                            }
+                        }
+                    }
+                    if answer.is_ok() && org == this.session_pick_org() {
+                        this.accept_session_pick(org, pick);
+                    }
+                    this.refresh_code(cx);
+                    cx.notify();
+                }) {
+                    log::debug!("Could not show the session settings update: {error}");
+                }
+            })
+            .detach();
         }
         if let Some(dock) = self.dock_mut() {
             dock.menu = None;
