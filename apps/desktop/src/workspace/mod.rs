@@ -152,6 +152,7 @@ mod no_key;
 mod notify_allow_tests;
 mod session_picker;
 pub(crate) use new_code::{local_plan_agent, mode_for_agent};
+mod artifact_media;
 mod artifact_switcher;
 mod notice_host;
 mod opencode_rows;
@@ -3689,6 +3690,11 @@ impl Workspace {
         }
         // An image shown full size takes the keys, as a dialog: Esc closes it, ← → step (`image_viewer.rs`).
         if self.image_viewer_key(key, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        // A screenshot or a video in the Artifacts tab, with the keys: ← → step through the session's media.
+        if plain && self.artifact_media_key(key, window, cx) {
             cx.stop_propagation();
             return;
         }

@@ -32,6 +32,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Div {
         let full = self.side.page_full();
+        let media = self.artifact_media().is_some();
+        // On media, Full view needs the file read; in a narrow Workbench it moves into ⋯ (`ArtifactMedia::menu`).
+        let full_button = !media || (self.artifact_media_ready() && !narrow);
         h_flex()
             .h(px(height))
             .flex_none()
@@ -48,23 +51,34 @@ impl Workspace {
                     .items_center()
                     .gap(px(4.))
                     .child(self.render_page_title(title, palette, cx))
-                    .children(self.render_version_stepper(narrow, palette, cx)),
+                    .children(match self.artifact_media() {
+                        Some(shown) => shown.render_stepper(narrow, palette, cx.entity().downgrade()),
+                        None => self.render_version_stepper(narrow, palette, cx),
+                    }),
             )
             .children(self.render_page_share(narrow, cx))
             .children(self.render_page_comments_button(palette, cx))
-            .child(self.render_page_actions(cx))
-            .child(
-                bar_button(
-                    "page-full-view",
-                    if full { Lucide::Minimize2 } else { Lucide::Maximize2 },
-                    palette,
+            .child(self.render_page_actions(narrow, cx))
+            .when(full_button, |header| {
+                header.child(
+                    bar_button(
+                        "page-full-view",
+                        if full { Lucide::Minimize2 } else { Lucide::Maximize2 },
+                        palette,
+                    )
+                    .debug_selector(|| "page-full-view".into())
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(if full { "Leave full view (Esc)" } else { "Full view" }).build(window, cx)
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if media && !full {
+                            this.artifact_media_full_view(window, cx);
+                        } else {
+                            this.toggle_page_full_view(window, cx);
+                        }
+                    })),
                 )
-                .debug_selector(|| "page-full-view".into())
-                .tooltip(move |window, cx| {
-                    Tooltip::new(if full { "Leave full view (Esc)" } else { "Full view" }).build(window, cx)
-                })
-                .on_click(cx.listener(|this, _, window, cx| this.toggle_page_full_view(window, cx))),
-            )
+            })
     }
 
     /// The title, with a caret that opens the session's artifacts (`artifact_switcher.rs`): in a chat or a Code session.
@@ -150,8 +164,9 @@ impl Workspace {
         )
     }
 
-    /// ⋯: the open page's actions. Reload first, then the Library's actions for its item (`page_menu`).
-    fn render_page_actions(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// ⋯: the open page's actions. Reload first, then the Library's actions for its item (`page_menu`). On an image or a
+    /// video: Open with default app and Download… (`ArtifactMedia::menu`).
+    fn render_page_actions(&self, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
         let workspace = cx.entity().downgrade();
         Button::new("page-actions")
             .icon(Lucide::Ellipsis)
@@ -166,6 +181,9 @@ impl Workspace {
                 let Some(workspace) = workspace.upgrade() else {
                     return menu;
                 };
+                if let Some(shown) = workspace.read(cx).artifact_media() {
+                    return shown.menu(menu, narrow, workspace.downgrade());
+                }
                 let (reloads, more) = {
                     let this = workspace.read(cx);
                     (
