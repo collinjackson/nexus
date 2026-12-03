@@ -1489,13 +1489,15 @@ impl CodeRunner {
         });
     }
 
-    /// Commit everything that changed in the session's folder as `message`, with the person's own git identity.
+    /// Commit everything that changed in the session's folder (or `repo`, a repository directly inside it) as
+    /// `message`, with the person's own git identity.
     pub fn commit(
         &self,
         thread_id: String,
+        repo: Option<String>,
         message: String,
     ) -> futures::channel::oneshot::Receiver<Result<GitState, String>> {
-        self.ask(move |api| async move { api.commit(&thread_id, None, &message, false).await })
+        self.ask(move |api| async move { api.commit(&thread_id, repo.as_deref(), &message, false).await })
     }
 
     /// A git question or action for the top bar's git panel and pull request form (`workspace/git_panel.rs`).

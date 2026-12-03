@@ -1552,8 +1552,9 @@ fn read_git(dir: &Path, own_worktree: bool) -> GitState {
     }
 }
 
-/// The repositories directly inside `dir`, read 8 at a time: changed ones first, then by name.
-fn child_repos(dir: &Path) -> Vec<Repo> {
+/// The repositories directly inside `dir`, read 8 at a time: changed ones first, then by name. The git panel lists
+/// them, and so does the Changes tab of a folder that is not a repository itself (a project of several repositories).
+pub fn child_repos(dir: &Path) -> Vec<Repo> {
     let paths: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()

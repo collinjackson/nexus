@@ -1588,16 +1588,16 @@ impl Workspace {
         };
         match event {
             ChangesEvent::Fix(key, fix) => self.run_setup_fix(key.clone(), fix.clone(), window, cx),
-            ChangesEvent::Commit(message) => {
+            ChangesEvent::Commit { message, repo } => {
                 let Some((thread, runs)) = thread.and_then(|thread| Some((thread.clone(), self.runs(&thread)?))) else {
                     return;
                 };
-                let answer = runs.commit(thread, message.clone());
+                let answer = runs.commit(thread, repo.clone(), message.clone());
                 changes.update(cx, |changes, cx| changes.committed(answer, window, cx));
             }
-            ChangesEvent::WriteIt => {
-                let work =
-                    thread.and_then(|thread| self.write_draft(&thread, None, nexus_workbench::draft::Kind::Commit));
+            ChangesEvent::WriteIt { repo } => {
+                let work = thread
+                    .and_then(|thread| self.write_draft(&thread, repo.clone(), nexus_workbench::draft::Kind::Commit));
                 changes.update(cx, |changes, cx| changes.drafted(work, window, cx));
             }
             ChangesEvent::Comment(comment) => {
