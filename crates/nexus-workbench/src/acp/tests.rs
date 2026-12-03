@@ -6,6 +6,7 @@ use crate::harness::{
 use nexus_agents::Antigravity;
 
 mod grok;
+mod levels;
 
 fn antigravity(start: &Start) -> Driver {
     Driver::new(start, ACP_PROFILE)
@@ -1018,7 +1019,7 @@ fn picked_model_and_level_are_set_as_the_conversation_opens() {
     assert_eq!(set(&level[0]), (json!("thought_level"), json!("xhigh")));
     let taken = acp.read(&json!({ "jsonrpc": "2.0", "id": level[0]["id"], "result": {} }).to_string());
     assert_eq!(methods(&taken), ["session/prompt"]);
-    // Back to Default: agy's first model, and then the level a new conversation opened at.
+    // Back to Default: agy's first model, and then the level it reports for that model.
     let back = sent(&acp.say(Say::Model {
         request: "default".into(),
         model: None,
@@ -1031,7 +1032,12 @@ fn picked_model_and_level_are_set_as_the_conversation_opens() {
         })
         .is_empty()
     );
-    let after = acp.read(&json!({ "jsonrpc": "2.0", "id": back[0]["id"], "result": {} }).to_string());
+    let original = include_str!("../../tests/fixtures/agy-1.5.8-acp-turns.jsonl")
+        .lines()
+        .nth(1)
+        .and_then(|line| serde_json::from_str::<Value>(line).ok())
+        .expect("the opening config");
+    let after = acp.read(&json!({ "jsonrpc": "2.0", "id": back[0]["id"], "result": original["result"] }).to_string());
     assert!(matches!(&after[0], Out::Ack { request_id, error: None } if request_id == "default"));
     assert_eq!(set(&sent(&after)[0]), (json!("thought_level"), json!("high")));
     // The model agy already runs is not asked for again.
@@ -1111,16 +1117,15 @@ fn settings_apply_as_the_conversation_opens_and_after() {
             error: None
         }]
     );
-    // Extra high is agy's xhigh, which agy offers for the models it lists at it.
     let asked = sent(&acp.say(Say::Effort {
-        request: "x".into(),
-        effort: Some(Effort::Xhigh),
+        request: "high".into(),
+        effort: Some(Effort::High),
     }))
     .pop()
     .unwrap_or_default();
     assert_eq!(
         (&asked["params"]["configId"], &asked["params"]["value"]),
-        (&json!("thought_level"), &json!("xhigh"))
+        (&json!("thought_level"), &json!("high"))
     );
     assert!(matches!(
         &acp.say(Say::Effort {
