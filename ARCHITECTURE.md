@@ -140,12 +140,13 @@ Pull request checks, one workflow each:
 | `.github/workflows/architecture.yml` | The desktop architecture ratchet. |
 | `.github/workflows/leak-gate.yml` | Secrets and internal references. |
 
-Releases start from tags or from pushes to `main`. Each workflow's header comment explains its process.
+Releases start from tags, from "Run workflow" on `main`, or from pushes to `main`.
+Each workflow's header comment explains its process.
 
 | What | Trigger | Workflow |
 | --- | --- | --- |
 | Desktop app and `nexus-host` | a `v*` tag | `.github/workflows/release.yml` |
-| `nexus` CLI | a `cli-v*` tag | `.github/workflows/cli-release.yml` |
+| `nexus` CLI | "Run workflow" on `main`, which creates the `cli-v*` tag | `.github/workflows/cli-release.yml` |
 | Phone app | a `mobile-v*` tag | `.github/workflows/mobile-release.yml` |
 | `@nexus/kit` tarball | a push to `main` that changes `packages/kit` | `.github/workflows/kit-release.yml` |
 
