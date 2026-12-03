@@ -1354,7 +1354,8 @@ impl Workspace {
             self.open_new_code_in(project, window, cx);
             return;
         }
-        let in_project = super::gateway_groups::gateway_id(&lead.id).and_then(|id| self.in_project(None, Some(id), cx));
+        let in_project = super::gateway_groups::gateway_id(&lead.id)
+            .and_then(|id| self.gateway_view(cx)?.in_project(None, Some(id)));
         if let Some(project) = in_project {
             self.open_new_code(window, cx);
             self.code_form.project = None;
@@ -1401,7 +1402,9 @@ impl Workspace {
             .projects
             .iter()
             .any(|project| project.id == project_id && project.machine.is_none());
-        let in_project = here.then(|| self.in_project(Some(&project_id), None, cx)).flatten();
+        let in_project = here
+            .then(|| self.gateway_view(cx)?.in_project(Some(&project_id), None))
+            .flatten();
         self.enter_project(in_project, window, cx);
         self.sync_draft(window, cx);
         self.focus_composer(window, cx);
