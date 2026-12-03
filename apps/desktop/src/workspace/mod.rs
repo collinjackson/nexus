@@ -1987,7 +1987,9 @@ impl Workspace {
                 self.page_opening_auto = false;
                 let note: SharedString = format!("The artifact did not open: {error}").into();
                 if self.library_opening.take().is_some() {
-                    self.library.note = Some(note);
+                    if !self.library_open_failed(note.clone()) {
+                        self.library.note = Some(note);
+                    }
                 } else {
                     self.composer_note = Some(note);
                 }
@@ -1999,7 +2001,10 @@ impl Workspace {
             Event::ChatText(Ok(chat)) => self.open_chat_text(chat, cx),
             Event::ChatText(Err(error)) => {
                 self.library_opening = None;
-                self.library.note = Some(format!("The chat did not open: {error}").into());
+                let note: SharedString = format!("The chat did not open: {error}").into();
+                if !self.library_open_failed(note.clone()) {
+                    self.library.note = Some(note);
+                }
             }
             Event::Catalog(models) => self.models_page.models = Some(models),
             Event::Spend(spend) => {
@@ -3496,6 +3501,11 @@ impl Workspace {
         if !self.navigation_allowed() {
             return;
         }
+        // A row read from the Library is a step inside it: back is the list as it was.
+        if step < 0 && self.library_reading() {
+            self.library_back(window, cx);
+            return;
+        }
         let Some(at) = history_step(self.history_at, self.history.len(), step) else {
             return;
         };
@@ -4498,7 +4508,12 @@ impl Workspace {
                 // The Workbench beside it takes its own width; as a drawer it floats over the library instead.
                 let side = self.side_room(window);
                 let width = f32::from(window.viewport_size().width) - sidebar - side;
-                self.render_library(width, palette, cx).into_any_element()
+                if self.library_reading() {
+                    // A row opened from the list fills the main view, in place of the list.
+                    self.render_library_reader(width, palette, cx)
+                } else {
+                    self.render_library(width, palette, cx).into_any_element()
+                }
             }
             View::Settings(section) => {
                 let section = *section;
