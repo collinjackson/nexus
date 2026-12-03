@@ -65,13 +65,13 @@ mod permission_queue;
 pub(crate) mod project_commands;
 mod project_dialog;
 mod project_drag;
+pub(crate) mod project_groups;
 mod project_import_run;
 #[cfg(test)]
 mod project_import_tests;
 mod project_import_view;
 mod project_ui;
 mod projects_mode;
-pub(crate) mod project_groups;
 mod render_sync;
 mod setup_fix;
 mod share_ui;
