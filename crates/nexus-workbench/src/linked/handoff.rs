@@ -39,7 +39,11 @@ impl Workbench {
     /// paused tree (`paused`); past the tree's starts (`starts_limit`).
     pub async fn hand_off(&self, caller_id: &str, mut hand_off: HandOff) -> Result<ThreadSummary, OrchError> {
         if let Some(model) = self
-            .resolve_linked_model(hand_off.agent, hand_off.model.as_deref())
+            .resolve_linked_model(
+                hand_off.agent,
+                hand_off.model.as_deref(),
+                crate::orchestra::tools::HANDOFF,
+            )
             .await?
         {
             hand_off.model = Some(model);
