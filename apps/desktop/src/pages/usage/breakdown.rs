@@ -74,7 +74,7 @@ impl UsagePage {
                     format!(
                         "{} · {} of {org}",
                         cents(report.totals.spent),
-                        percent(share(report.totals.spent, whole.totals.spent))
+                        share_percent(share(report.totals.spent, whole.totals.spent))
                     ),
                     palette,
                 ));
@@ -252,8 +252,8 @@ impl UsagePage {
                     110.,
                     format!(
                         "{} / {}",
-                        compact(report.totals.input_tokens),
-                        compact(report.totals.output_tokens)
+                        compact_with_billions(report.totals.input_tokens),
+                        compact_with_billions(report.totals.output_tokens)
                     ),
                     palette.strong,
                 ))
@@ -353,7 +353,7 @@ impl UsagePage {
                         div()
                             .text_size(px(12.))
                             .text_color(palette.faint)
-                            .child(percent(group.share)),
+                            .child(share_percent(group.share)),
                     ),
             )
             .child(sparkline(&spark, 84., palette))
@@ -362,8 +362,8 @@ impl UsagePage {
                 110.,
                 format!(
                     "{} / {}",
-                    compact(group.figures.input_tokens),
-                    compact(group.figures.output_tokens)
+                    compact_with_billions(group.figures.input_tokens),
+                    compact_with_billions(group.figures.output_tokens)
                 ),
                 palette.faint,
             ))
