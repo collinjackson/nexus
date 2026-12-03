@@ -1111,7 +1111,7 @@ impl DevicesPage {
     }
 
     /// When each device last said it is here. Not cached: a saved answer's times would read as recent. An older Gateway
-    /// (404) or one without the table (503) gives no times, and the rows say nothing of them.
+    /// (404) or any other failed read gives no times, and the rows say nothing of them.
     fn load_last_seen(&mut self, cx: &mut Context<Self>) {
         let request = self
             .ctx

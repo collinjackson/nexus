@@ -745,7 +745,7 @@ export function createCoreClient(options: CoreClientOptions) {
     recoverE2eDevice: (body: RecoverDeviceRequest) => call<E2eDevice>("POST", "/v1/devices/recover", body),
     approveE2eDevice: (id: string, body: ApproveDeviceRequest) => call<E2eDevice>("POST", `/v1/devices/${encodeURIComponent(id)}/approve`, body),
     revokeE2eDevice: (id: string, body: RevokeDeviceRequest) => call<E2eDevice>("POST", `/v1/devices/${encodeURIComponent(id)}/revoke`, body),
-    /** When each of your devices last said it is here. An older Gateway answers 404, one without the table 503. */
+    /** When each of your devices last said it is here. An older Gateway answers 404. */
     devicePresence: (signal?: AbortSignal) => call<DevicePresenceList>("GET", "/v1/devices/presence", undefined, undefined, signal),
     /** This device says it is here, signed by its own key (`signDevicePresence`). */
     publishDevicePresence: (deviceId: string, body: DevicePresenceBeat, signal?: AbortSignal) =>

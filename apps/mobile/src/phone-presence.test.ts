@@ -38,7 +38,7 @@ test("the account is read once while heartbeats go through, and again after a fa
   await beat();
   await beat();
   expect(account).toHaveBeenCalledTimes(1);
-  publish.mockRejectedValueOnce(new CoreError(503, "no table", "gateway_schema_missing"));
+  publish.mockRejectedValueOnce(new CoreError(503, "Service unavailable"));
   expect(await beat()).toBe(true);
   await beat();
   expect(account).toHaveBeenCalledTimes(2);

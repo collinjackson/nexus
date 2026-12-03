@@ -22,7 +22,7 @@ pub fn revoke(id: &str) -> String {
 }
 
 /// `GET`: when each of the person's devices last said it is here: a phone's signed heartbeat while its app is open. An
-/// older Gateway answers 404, one that has not made the table 503: read either as no data.
+/// older Gateway answers 404: read it, or any other failure, as no data.
 pub const PRESENCE: &str = "/v1/devices/presence";
 /// A device seen this recently reads as online: a phone says it is here every 25 s (kit's `ONLINE_MS`).
 pub const ONLINE_MS: i64 = 60_000;

@@ -181,8 +181,8 @@ fn devices(cmd: &Cmd) -> Result<Vec<Value>> {
     Ok(a(&answer, "devices").to_vec())
 }
 
-/// When each device last said it is here, on this computer's clock. An older Gateway (404), one without the table
-/// (503) or a failed read gives none: the list shows no time.
+/// When each device last said it is here, on this computer's clock. An older Gateway (404) or a failed read
+/// gives none: the list shows no time.
 fn last_seen(cmd: &Cmd, now: i64) -> std::collections::HashMap<String, i64> {
     cmd.core
         .get(nexus_client::devices::PRESENCE)
