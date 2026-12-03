@@ -32,6 +32,14 @@ impl crate::models::gateway_projects::ProjectsGateway for AccountGateway {
     fn saved_list(&self) -> Option<(Value, i64)> {
         self.saved(nexus_client::projects::LIST)
     }
+
+    fn read(&self, path: &str) -> DetailedRequest {
+        self.request_typed(Verb::Get, path.to_string(), None)
+    }
+
+    fn write_keyed(&self, verb: Verb, path: String, body: Option<Value>, key: String) -> DetailedRequest {
+        AccountGateway::write_keyed(self, verb, path, body, key)
+    }
 }
 
 /// The active backend. A connected URL exists even before the person signs in.
@@ -200,6 +208,14 @@ impl AccountGateway {
 
     pub(crate) fn request_typed(&self, verb: Verb, path: String, body: Option<Value>) -> DetailedRequest {
         self.dispatch(|gate| gate.request_typed(verb, path, body))
+            .unwrap_or_else(|| {
+                Box::pin(async { Err(nexus_client::error::Transport::Other(ACCOUNT_CHANGED.into()).into()) })
+            })
+    }
+
+    /// A write with the caller's own `Idempotency-Key` (`Backend::write_keyed`).
+    pub(crate) fn write_keyed(&self, verb: Verb, path: String, body: Option<Value>, key: String) -> DetailedRequest {
+        self.dispatch(|gate| gate.write_keyed(verb, path, body, key))
             .unwrap_or_else(|| {
                 Box::pin(async { Err(nexus_client::error::Transport::Other(ACCOUNT_CHANGED.into()).into()) })
             })

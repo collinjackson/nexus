@@ -48,9 +48,19 @@ mod kept_chats;
 mod launch_motion;
 mod live_chat;
 mod missing_dialog;
+mod new_project;
+mod new_project_people;
+mod new_project_people_view;
+#[cfg(test)]
+mod new_project_tests;
+mod new_project_view;
 mod permission_queue;
 mod project_dialog;
 mod project_drag;
+mod project_import_run;
+#[cfg(test)]
+mod project_import_tests;
+mod project_import_view;
 mod project_ui;
 mod projects_mode;
 mod setup_fix;
@@ -2559,8 +2569,10 @@ impl Workspace {
                 this.code_refresh = None;
                 this.code_overview_loaded = true;
                 this.projects = projects;
-                // A folder added or a remote changed: its link to a Gateway project follows (`org_scope.rs`).
+                // A folder added or a remote changed: its link to a Gateway project follows (`org_scope.rs`), and
+                // the import offer looks again at what could join.
                 this.link_project_folders(cx);
+                this.read_linked_for_offer(cx);
                 this.code_error = local_error.map(Into::into);
                 // A project can be selected after this read started. Let the queued read validate that selection.
                 if !this.code_refresh_again {
@@ -3623,6 +3635,9 @@ impl Workspace {
         if self.project_dialog_key(keystroke, window, cx) {
             return;
         }
+        if self.new_project_key(keystroke, window, cx) || self.import_sheet_key(keystroke, window, cx) {
+            return;
+        }
         if self.artifact_picker_key(keystroke, window, cx) {
             return;
         }
@@ -4422,6 +4437,8 @@ impl Render for Workspace {
             .children(self.render_link_menu())
             .children(self.render_feedback(palette, cx))
             .children(self.render_project_dialog(palette, cx))
+            .children(self.groups.new_project.as_ref().map(|(dialog, _)| dialog.clone()))
+            .children(self.groups.import_sheet.as_ref().map(|(sheet, _)| sheet.clone()))
             .children(self.render_missing_dialog(palette, cx))
             .children(self.render_chat_share(cx))
             .children(self.render_library_dialog(cx))

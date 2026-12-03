@@ -51,10 +51,15 @@ pub struct ProjectsMode {
 }
 
 /// What the window does when the model changes, beyond a redraw.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProjectsEvent {
     /// A Gateway list was taken: the links of this computer's folders follow (`ProjectsMode::link`).
     Listed,
+    /// Another account or organization, or projects turned off: New project's dialog and Import's sheet go with it.
+    Reset,
+    /// New project saved Gateway project `id` with nothing missing (`project_writes.rs`): the dialog closes and the
+    /// group opens.
+    Made(String),
 }
 
 impl EventEmitter<ProjectsEvent> for ProjectsMode {}
@@ -98,6 +103,7 @@ impl ProjectsMode {
         self.probe = None;
         // The list saved for this account draws at once; the probe reads it again.
         self.load_snapshot(gateway.as_deref());
+        cx.emit(ProjectsEvent::Reset);
         cx.notify();
         self.start_probe(gateway, cx);
     }
@@ -120,6 +126,7 @@ impl ProjectsMode {
         self.mode = load(&scope).unwrap_or_default();
         self.scope = Some(scope);
         self.load_snapshot(gateway.as_deref());
+        cx.emit(ProjectsEvent::Reset);
         cx.notify();
         self.start_probe(gateway, cx);
     }

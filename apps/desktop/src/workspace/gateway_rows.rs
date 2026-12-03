@@ -1,5 +1,5 @@
 //! The rows Gateway mode adds to the sidebar (`gateway_groups.rs`): the offline line, skeleton rows while the list
-//! loads, a group's inline error and its linked folders, the "On this computer" head, a session's "local" tag, the
+//! loads, a group's inline error and its linked folders, a session's "local" tag, the
 //! Gateway project's menu and name field, and the hidden projects under "Archived". Each part takes what it shows and
 //! the listeners its clicks call; the window builds them (`sidebar.rs`, `chat_rows.rs`). The skeleton rows of a group's
 //! cloud sessions are `sidebar_machines.rs`'s.
@@ -95,19 +95,6 @@ pub(super) fn loading(palette: Palette) -> AnyElement {
                 .child(bar(16., 12., palette))
                 .child(bar(width, 8., palette))
         }))
-        .into_any_element()
-}
-
-/// The head of this computer's projects that match no Gateway project.
-pub(super) fn local_head(palette: Palette) -> AnyElement {
-    h_flex()
-        .debug_selector(|| "projects-on-this-computer".into())
-        .h(px(28.))
-        .mt(px(16.))
-        .pl(px(8.))
-        .text_xs()
-        .text_color(palette.faint)
-        .child(tr("On this computer"))
         .into_any_element()
 }
 

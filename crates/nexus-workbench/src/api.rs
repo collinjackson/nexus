@@ -425,7 +425,7 @@ struct ProjectUpdateArgs {
     archived: Option<bool>,
 }
 
-/// `wb_project_links_set`'s arguments: a Gateway and organization, and its automatic links.
+/// `wb_project_links_set`'s arguments: a Gateway and organization, its automatic links, and the person's picks.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ProjectLinksSetArgs {

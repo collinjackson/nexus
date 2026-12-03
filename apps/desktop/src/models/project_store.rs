@@ -157,27 +157,49 @@ pub fn owner_of<'a>(projects: &'a [ProjectSummary], key: &str) -> Option<&'a Pro
     owners.next().is_none().then_some(first)
 }
 
-/// A link made by matching remotes: a Gateway project's repository, in a local project.
+/// A link: a Gateway project's repository, in a local project. Made by matching remotes, or by the person (`manual`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AutoLink {
     pub gateway_project_id: String,
     pub repo_key: String,
     pub local_project_id: String,
+    pub manual: bool,
 }
 
-/// The links `projects` and this computer's folders make: each folder whose remote names a repository exactly one
-/// project lists. A folder with no remote, or one no project (or two) lists, has none.
-pub fn auto_links(projects: &[ProjectSummary], local: &[CodeProject]) -> Vec<AutoLink> {
+/// The Gateway project a folder belongs to: the one the person put it in (`picks`, local id to Gateway id) while that
+/// project is listed, else its repository's one project.
+pub fn folder_owner<'a>(
+    projects: &'a [ProjectSummary],
+    folder: &CodeProject,
+    picks: &dyn Fn(&str) -> Option<String>,
+) -> Option<(&'a ProjectSummary, bool)> {
+    if let Some(picked) = picks(&folder.id)
+        && let Some(project) = projects.iter().find(|project| project.id == picked)
+    {
+        return Some((project, true));
+    }
+    let key = remotes_key(&folder.remotes)?;
+    owner_of(projects, &key).map(|owner| (owner, false))
+}
+
+/// The links `projects` and this computer's folders make: each folder the person put in a project, then each whose
+/// remote names a repository exactly one project lists. A folder with no remote, or one no project (or two) lists, and
+/// no pick, has none.
+pub fn auto_links(
+    projects: &[ProjectSummary],
+    local: &[CodeProject],
+    picks: &dyn Fn(&str) -> Option<String>,
+) -> Vec<AutoLink> {
     local
         .iter()
         .filter(|project| project.machine.is_none())
         .filter_map(|folder| {
-            let key = remotes_key(&folder.remotes)?;
-            let owner = owner_of(projects, &key)?;
+            let (owner, manual) = folder_owner(projects, folder, picks)?;
             Some(AutoLink {
                 gateway_project_id: owner.id.clone(),
-                repo_key: key,
+                repo_key: remotes_key(&folder.remotes).unwrap_or_default(),
                 local_project_id: folder.id.clone(),
+                manual,
             })
         })
         .collect()

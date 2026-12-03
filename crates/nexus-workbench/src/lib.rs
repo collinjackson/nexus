@@ -2364,8 +2364,9 @@ impl Workbench {
         self.project(project_id)
     }
 
-    /// Replaces `gateway`'s automatic links to its projects (`wb_project_links_set`); the person's own links stay. No
-    /// session moves: the links only say which Gateway project a local project's sessions show in.
+    /// Replaces `gateway`'s automatic links to its projects (`wb_project_links_set`); the person's own links stay, and
+    /// one given (`manual`) is saved. No session moves: the links only say which Gateway project a local project's
+    /// sessions show in.
     pub fn set_project_links(&self, gateway: &str, links: &[project_links::ProjectLink]) -> Result<()> {
         self.store().set_project_links(gateway, links)
     }

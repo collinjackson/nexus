@@ -173,6 +173,9 @@ _version: 2
 "Hide on this computer":
   es: "Ocultar en esta computadora"
   pt-BR: "Ocultar neste computador"
+"More":
+  es: "Más"
+  pt-BR: "Mais"
 "Show in the sidebar":
   es: "Mostrar en la barra lateral"
   pt-BR: "Mostrar na barra lateral"

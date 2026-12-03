@@ -982,6 +982,19 @@ impl Gateway {
         async move { read.await.answer }
     }
 
+    /// `request_typed` for a write that keeps its own `Idempotency-Key` across tries: a step the person retries later
+    /// is sent with the key of its first try, so the Gateway applies it once.
+    pub fn write_keyed(
+        &self,
+        verb: Verb,
+        path: impl Into<String>,
+        body: Option<Value>,
+        key: String,
+    ) -> impl std::future::Future<Output = nexus_client::Result<Value>> + 'static {
+        let read = self.request_result_keyed(verb, path.into(), body, Some(key));
+        async move { read.await.answer }
+    }
+
     /// This account's saved answer to `path` and when it was saved (`Backend::saved`). Another account's key differs,
     /// so it never reads one.
     pub fn saved(&self, path: &str) -> Option<(Value, i64)> {
@@ -2966,6 +2979,70 @@ mod tests {
         let keys = server.join().unwrap();
         assert!(keys[0].is_some(), "the write carries a key");
         assert_eq!(keys[0], keys[1], "the retry sends the same key");
+    }
+
+    /// A step of New project or Import (`project_writes.rs`) keeps its own key across tries: the write carries the
+    /// caller's key, once, with no body for a PUT that has none, and the client's own retry sends it again.
+    #[test]
+    fn a_keyed_write_sends_the_caller_s_key_once_and_retries_with_it() {
+        use std::io::{Read, Write};
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for answer in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 4096];
+                while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+                    let read = stream.read(&mut buffer).unwrap();
+                    request.extend_from_slice(&buffer[..read]);
+                }
+                let text = String::from_utf8(request).unwrap().to_ascii_lowercase();
+                assert!(
+                    text.starts_with("put /v1/projects/chk/repos/github%3a7 http/1.1\r\n"),
+                    "{text}"
+                );
+                let keys: Vec<String> = text
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("idempotency-key: "))
+                    .map(str::to_string)
+                    .collect();
+                seen.push(keys);
+                let (status, body) = if answer == 0 {
+                    (
+                        "503 Service Unavailable",
+                        r#"{"error":{"code":"busy","message":"busy"}}"#,
+                    )
+                } else {
+                    ("200 OK", r#"{"id":"chk","name":"Checkout"}"#)
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+            seen
+        });
+        let (gateway, _events) = super::Gateway::at(runtime.handle().clone(), &url);
+        gateway.set_token(Some("tok".into()));
+        let answer = runtime.block_on(gateway.write_keyed(
+            super::Verb::Put,
+            nexus_client::projects::repo("chk", "github:7"),
+            None,
+            "step-key-1".into(),
+        ));
+        assert_eq!(answer.unwrap()["id"], "chk");
+        let seen = server.join().unwrap();
+        assert_eq!(seen[0], ["step-key-1"], "the caller's key, sent once");
+        assert_eq!(seen[1], ["step-key-1"], "and again on the client's retry");
     }
 
     /// Every window shares the sign-in: a sign-out reaches each open window, and a closed window's side drops out.

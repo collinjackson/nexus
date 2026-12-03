@@ -71,6 +71,13 @@ pub struct Groups {
     /// Gateway projects hidden on this computer, by id: they wait under "Archived" until shown again.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     gateway_hidden: std::collections::BTreeSet<String>,
+    /// A local project the person put in a Gateway project (Import), by the local project's id: it joins that
+    /// project's group even when its repository is in two projects.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    gateway_links: BTreeMap<String, String>,
+    /// The accounts (`projects_mode::scope`) that dismissed the offer to import this computer's projects.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    import_dismissed: std::collections::BTreeSet<String>,
 }
 
 impl Groups {
@@ -169,6 +176,25 @@ impl Groups {
         } else {
             self.gateway_hidden.remove(id);
         }
+    }
+
+    /// The Gateway project the person put local project `local` in, if any.
+    pub fn gateway_link(&self, local: &str) -> Option<&str> {
+        self.gateway_links.get(local).map(String::as_str)
+    }
+
+    /// Put local project `local` in Gateway project `gateway`.
+    pub fn set_gateway_link(&mut self, local: &str, gateway: &str) {
+        self.gateway_links.insert(local.to_string(), gateway.to_string());
+    }
+
+    /// Whether account `scope` dismissed the offer to import this computer's projects.
+    pub fn import_dismissed(&self, scope: &str) -> bool {
+        self.import_dismissed.contains(scope)
+    }
+
+    pub fn dismiss_import(&mut self, scope: &str) {
+        self.import_dismissed.insert(scope.to_string());
     }
 
     /// Removes a plain project. Its chats go back to Recent.

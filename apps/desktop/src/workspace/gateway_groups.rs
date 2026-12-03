@@ -12,7 +12,8 @@
 
 use crate::code::{CodeProject, CodeSession};
 use crate::models::gateway_projects::Listed;
-use crate::models::project_store::{ProjectSummary, owner_of, remotes_key};
+use crate::models::project_import::Inputs;
+use crate::models::project_store::{ProjectSummary, folder_owner, owner_of};
 use crate::models::projects_mode::ProjectsMode;
 use crate::project_groups::Groups;
 
@@ -67,8 +68,17 @@ impl<'a> GatewayGroups<'a> {
     /// The Gateway project a Code project's sessions show in: its repository's, when exactly one shown project lists
     /// it. A hidden project's folders stay on this computer's list.
     pub(super) fn owner(&self, project: &CodeProject) -> Option<String> {
-        let key = remotes_key(&project.remotes)?;
-        owner_of(&self.listed.projects, &key)
+        // A folder the person put in a project (Import) joins it; a copy on another machine goes by its repository.
+        let groups = self.groups;
+        let picks = |local: &str| {
+            project
+                .machine
+                .is_none()
+                .then(|| groups.gateway_link(local).map(str::to_string))
+                .flatten()
+        };
+        folder_owner(&self.listed.projects, project, &picks)
+            .map(|(owner, _)| owner)
             .filter(|owner| !self.groups.gateway_hidden(&owner.id))
             .map(|owner| owner.id.clone())
     }
@@ -215,6 +225,39 @@ impl<'a> GatewayGroups<'a> {
             }
         }
         order
+    }
+
+    /// Whether a folder here with a git remote is in no Gateway group yet: only then can Import offer something.
+    pub(super) fn unplaced(&self) -> bool {
+        self.projects
+            .iter()
+            .any(|project| project.machine.is_none() && !project.remotes.is_empty() && self.owner(project).is_none())
+    }
+
+    /// What Import's plan reads (`project_import::Inputs`): this computer's folders, each with the path `path` reads,
+    /// its plain projects, the Gateway list, which folders are placed, and which projects are hidden here.
+    pub(super) fn import_inputs(&self, org: String, path: &dyn Fn(&str) -> Option<String>) -> Inputs {
+        let here = self.projects.iter().filter(|project| project.machine.is_none());
+        Inputs {
+            folders: here
+                .clone()
+                .map(|project| (project.clone(), path(&project.id)))
+                .collect(),
+            plain: self.groups.projects.clone(),
+            projects: self.listed.projects.clone(),
+            placed: here
+                .filter(|project| self.owner(project).is_some())
+                .map(|project| project.id.clone())
+                .collect(),
+            hidden: self
+                .listed
+                .projects
+                .iter()
+                .filter(|project| self.groups.gateway_hidden(&project.id))
+                .map(|project| project.id.clone())
+                .collect(),
+            org,
+        }
     }
 
     /// The local folders linked into a Gateway group, with their folder for the group's first quiet rows.

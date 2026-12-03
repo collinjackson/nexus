@@ -153,13 +153,93 @@ impl Workspace {
         [
             cx.observe(projects_mode, |_, _, cx| cx.notify()),
             cx.subscribe(projects_mode, |this, _, event, cx| match event {
-                ProjectsEvent::Listed => this.link_project_folders(cx),
+                ProjectsEvent::Listed => {
+                    this.link_project_folders(cx);
+                    this.read_linked_for_offer(cx);
+                }
+                // New project's dialog and Import's sheet were the last account's, or Gateway mode's.
+                ProjectsEvent::Reset => {
+                    this.groups.new_project = None;
+                    this.groups.import_sheet = None;
+                }
+                ProjectsEvent::Made(id) => {
+                    if this.groups.new_project.take().is_some() {
+                        this.open_made_project(id, cx);
+                    }
+                }
             }),
         ]
     }
 
+    /// The organization's name as the person reads it.
+    pub(super) fn org_shown(&self) -> String {
+        self.org_scope
+            .account
+            .as_ref()
+            .map(|account| {
+                if account.org_name.is_empty() {
+                    account.org.clone()
+                } else {
+                    account.org_name.clone()
+                }
+            })
+            .unwrap_or_default()
+    }
+
+    /// Whether the account is a personal organization (its projects are only the person's).
+    pub(super) fn personal_org(&self) -> bool {
+        self.org_scope.account.as_ref().is_some_and(|account| account.personal)
+    }
+
+    /// Who opens New project, for its dialog (`new_project::Who`).
+    pub(super) fn project_who(&self) -> super::new_project::Who {
+        let account = self.org_scope.account.as_ref();
+        super::new_project::Who {
+            org: self.org_shown(),
+            personal_org: self.personal_org(),
+            admin: account.is_some_and(|account| matches!(account.role.as_str(), "owner" | "admin")),
+            name: account
+                .map(|account| {
+                    if account.name.is_empty() {
+                        account.email.clone()
+                    } else {
+                        account.name.clone()
+                    }
+                })
+                .unwrap_or_default(),
+            id: account.and_then(|account| account.person_id.clone().or(account.user_id.clone())),
+        }
+    }
+
+    /// Read the organization's linked repositories for the import offer, once per account, in Gateway mode, when a
+    /// folder here could join and the offer was not dismissed (`ProjectsMode::read_linked_for_offer`).
+    pub(super) fn read_linked_for_offer(&mut self, cx: &mut Context<Self>) {
+        let mode = self.org_scope.projects_mode.read(cx);
+        let Some(scope) = mode.scope().filter(|_| mode.mode().gateway()) else {
+            return;
+        };
+        if self.groups.groups.import_dismissed(scope) || mode.linked_for_offer().is_some() {
+            return;
+        }
+        if !self.gateway_view(cx).is_some_and(|view| view.unplaced()) {
+            return;
+        }
+        let gateway = self.projects_gateway();
+        self.org_scope
+            .projects_mode
+            .update(cx, |mode, cx| mode.read_linked_for_offer(gateway, cx));
+    }
+
+    /// Retry a made project's missing steps from its group's line (`ProjectsMode::retry_gap`).
+    pub(super) fn retry_gap(&mut self, id: &str, cx: &mut Context<Self>) {
+        let (org, gateway) = (self.org_shown(), self.projects_gateway());
+        self.org_scope
+            .projects_mode
+            .update(cx, |mode, cx| mode.retry_gap(id, org, gateway, cx));
+    }
+
     /// The account Gateway the projects model calls (`models/gateway_projects.rs`), while signed in.
-    fn projects_gateway(&self) -> Option<Rc<dyn ProjectsGateway>> {
+    pub(super) fn projects_gateway(&self) -> Option<Rc<dyn ProjectsGateway>> {
         self.account_gateway()
             .map(|gateway| Rc::new(gateway) as Rc<dyn ProjectsGateway>)
     }
@@ -219,18 +299,7 @@ impl Workspace {
 
     /// Rename Gateway project `id` to `to` (`ProjectsMode::rename`).
     pub(super) fn rename_gateway_project(&mut self, id: &str, to: String, cx: &mut Context<Self>) {
-        let org = self
-            .org_scope
-            .account
-            .as_ref()
-            .map(|account| {
-                if account.org_name.is_empty() {
-                    account.org.clone()
-                } else {
-                    account.org_name.clone()
-                }
-            })
-            .unwrap_or_default();
+        let org = self.org_shown();
         let gateway = self.projects_gateway();
         self.org_scope
             .projects_mode
@@ -248,10 +317,13 @@ impl Workspace {
                     .map(|path| crate::pages::desktop_app::tilde(&path.to_string_lossy()).into())
             })
         };
+        // A folder the person put in a project (Import) is linked as their own pick.
+        let groups = &self.groups.groups;
+        let picks = |local: &str| groups.gateway_link(local).map(str::to_string);
         let changed = self
             .org_scope
             .projects_mode
-            .update(cx, |mode, _| mode.link(&self.projects, folder));
+            .update(cx, |mode, _| mode.link(&self.projects, &picks, folder));
         let (Some((scope, links)), Some(runner)) = (changed, &self.runner) else {
             return;
         };
@@ -262,7 +334,7 @@ impl Workspace {
                 gateway_project_id: link.gateway_project_id,
                 repo_key: link.repo_key,
                 local_project_id: link.local_project_id,
-                manual: false,
+                manual: link.manual,
                 linked_at: now,
             })
             .collect();

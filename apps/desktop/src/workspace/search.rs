@@ -319,6 +319,8 @@ pub(super) enum Target {
     NewIn(String),
     /// Add a folder as a project.
     AddProject,
+    /// Gateway mode's New project dialog (`new_project.rs`).
+    NewProject,
     /// Pin (true) or unpin a project, by its id.
     PinProject(String, bool),
     /// A Nexus slash command's control (`slash.rs`).
@@ -463,6 +465,7 @@ impl Workspace {
             sessions,
             session_rows: self.session_action_rows(),
             code_rows: self.code_action_rows(cx),
+            new_project_rows: self.new_project_rows(cx),
             command_rows: self.project_command_rows(cx),
             new_in: self.new_in_rows(),
             pages: PAGES
@@ -702,6 +705,27 @@ impl Workspace {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// Gateway mode's New project, from any view; Local mode keeps its palette as it was. Offline it says why, and the
+    /// dialog it opens keeps Create off.
+    fn new_project_rows(&self, cx: &App) -> Vec<Row> {
+        if !self.org_scope.projects_mode.read(cx).mode().gateway() {
+            return Vec::new();
+        }
+        let sub = if self.projects_offline(cx) {
+            "You're offline. New projects wait until Nexus reconnects.".to_string()
+        } else {
+            format!("Repos and people, in {}", self.org_shown())
+        };
+        vec![Row {
+            group: "Commands".into(),
+            icon: Lucide::FolderPlus,
+            title: "New project".into(),
+            sub: Some(sub.into()),
+            keys: None,
+            target: Target::NewProject,
+        }]
     }
 
     /// The Code actions that are not the open session's: Pin project (the open session's, or the one New session
@@ -970,6 +994,7 @@ impl Workspace {
             Target::Session(action) => self.run_session_action(action, window, cx),
             Target::NewIn(project) => self.open_new_code_in(project, window, cx),
             Target::AddProject => self.open_project_dialog(None, window, cx),
+            Target::NewProject => self.open_new_project(window, cx),
             Target::PinProject(project, pinned) => self.update_project(project, Some(pinned), None, cx),
             Target::Slash(action) => self.run_slash_action(action, window, cx),
             Target::RunCommand(id, script) => self.run_project_command(&id, &script, window, cx),

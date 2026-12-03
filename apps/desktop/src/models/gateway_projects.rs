@@ -18,6 +18,7 @@ use super::project_store::{AutoLink, ProjectSummary, auto_links, offline, parse_
 use super::projects_mode::{ProjectsEvent, ProjectsMode};
 use crate::backend::DetailedRequest;
 use crate::code::CodeProject;
+use crate::gateway::Verb;
 
 /// After a good read, the list is read again this often.
 pub const REFRESH: Duration = Duration::from_secs(5 * 60);
@@ -38,6 +39,12 @@ pub trait ProjectsGateway {
     fn rename(&self, id: &str, name: &str) -> DetailedRequest;
     /// The list this account last read and when (ms since 1970), from the saved reads.
     fn saved_list(&self) -> Option<(Value, i64)>;
+    /// `GET` one of the lists New project and Import read (`nexus_client::projects::LINKED_REPOS`, `ORG_MEMBERS`,
+    /// `TEAMS`).
+    fn read(&self, path: &str) -> DetailedRequest;
+    /// A step of New project or Import (`project_create::step_call`), sent with `key` as its `Idempotency-Key`. The
+    /// step keeps its key across tries, so the Gateway applies it once.
+    fn write_keyed(&self, verb: Verb, path: String, body: Option<Value>, key: String) -> DetailedRequest;
 }
 
 /// The Gateway list and when it was read (ms since 1970).
@@ -64,6 +71,8 @@ pub struct ProjectStore {
     next: Option<Task<()>>,
     /// Each linked local project's folder, read once.
     folders: HashMap<String, Option<SharedString>>,
+    /// New project's and Import's writes, the import offer's read and what they show (`project_writes.rs`).
+    pub(super) ops: super::project_writes::Writes,
 }
 
 impl ProjectStore {
@@ -87,6 +96,17 @@ impl ProjectStore {
                 eprintln!("nexus-desktop-gpui: projects list: {error}");
                 false
             }
+        }
+    }
+
+    /// A project the Gateway just made: it shows at once, before the list is read again.
+    pub(super) fn add_made(&mut self, project: ProjectSummary) {
+        let Some(listed) = &mut self.list else {
+            return;
+        };
+        match listed.projects.iter_mut().find(|known| known.id == project.id) {
+            Some(known) => *known = project,
+            None => listed.projects.insert(0, project),
         }
     }
 
@@ -176,6 +196,8 @@ impl ProjectsMode {
         }
         if !self.mode.gateway() {
             self.store.next = None;
+            // Projects turned off: New project and Import are Gateway mode's.
+            cx.emit(ProjectsEvent::Reset);
             return;
         }
         cx.emit(ProjectsEvent::Listed);
@@ -268,14 +290,16 @@ impl ProjectsMode {
     /// The links this computer's folders (`local`) make with the Gateway list (`project_store::auto_links`), with the
     /// scope they are for, when they changed since the last ones returned. The window writes them to the workbench,
     /// which keeps them; the sidebar places sessions by the same rule, so a store that cannot be written (the Nexus app
-    /// holds it) changes nothing on screen. `folder` reads a linked local project's folder, once each.
+    /// holds it) changes nothing on screen. `folder` reads a linked local project's folder, once each. `picks` is the
+    /// Gateway project the person put a local project in (Import), by the local project's id.
     pub fn link(
         &mut self,
         local: &[CodeProject],
+        picks: &dyn Fn(&str) -> Option<String>,
         folder: impl Fn(&str) -> Option<SharedString>,
     ) -> Option<(String, Vec<AutoLink>)> {
         let scope = self.scope.clone()?;
-        let links = auto_links(&self.gateway_projects()?.projects, local);
+        let links = auto_links(&self.gateway_projects()?.projects, local, picks);
         for link in &links {
             if !self.store.folders.contains_key(&link.local_project_id) {
                 let path = folder(&link.local_project_id);

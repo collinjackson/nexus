@@ -131,6 +131,8 @@ pub(super) enum SidebarEvent {
     ReorderGatewayProjects(Vec<String>),
     /// An action on the sidebar: a refused Gateway write's line goes (`ProjectsMode::clear_errors`).
     ClearProjectErrors,
+    /// A project's head was clicked: a project just made or imported is no longer the one picked.
+    ProjectHeadClicked,
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
@@ -336,6 +338,10 @@ impl Workspace {
                 if self.org_scope.projects_mode.update(cx, |mode, _| mode.clear_errors()) {
                     cx.notify();
                 }
+            }
+            SidebarEvent::ProjectHeadClicked => {
+                self.org_scope.projects_mode.update(cx, |mode, _| mode.set_made(None));
+                cx.notify();
             }
         }
     }
@@ -960,7 +966,7 @@ impl Workspace {
             return group
                 .children(self.account_gateway().is_some().then(|| {
                     place_row("new-project", Lucide::FolderPlus, tr("New project"), false, palette)
-                        .on_click(cx.listener(|this, _, window, cx| this.begin_new_project(false, window, cx)))
+                        .on_click(cx.listener(|this, _, window, cx| this.open_new_project(window, cx)))
                 }))
                 .child(
                     place_row("open-folder", Lucide::FolderOpen, tr("Open a folder"), false, palette)
@@ -1268,7 +1274,13 @@ impl Workspace {
                 .text_color(palette.secondary)
                 .cursor_pointer()
                 .hover(|style| style.bg(palette.hover).text_color(palette.foreground))
+                // A project just made or imported is the one picked, until the next click on the sidebar.
+                .when(
+                    self.org_scope.projects_mode.read(cx).made() == Some(project.id.as_str()),
+                    |row| row.bg(palette.selected).text_color(palette.foreground),
+                )
                 .on_click(sb.on(move |sb, _, _, cx| {
+                    cx.emit(SidebarEvent::ProjectHeadClicked);
                     let folded = sb.folded_projects.contains(&id);
                     sb.fold_project(&id, !folded, cx);
                 }))
@@ -1508,6 +1520,7 @@ impl Workspace {
                 cx,
             );
             // A Gateway project's write that was refused: one line under its head, outside the fold.
+            // A refused rename, else a made project's steps that did not save, with Retry.
             let error = super::gateway_groups::gateway_id(&project.id)
                 .filter(|_| gateway)
                 .and_then(|id| Some((id, self.org_scope.projects_mode.read(cx).error_of(id)?)))
@@ -1517,7 +1530,8 @@ impl Workspace {
                         this.begin_project_rename(&lead, &name, window, cx)
                     });
                     super::gateway_rows::error_line(id, error, on_rename, palette)
-                });
+                })
+                .or_else(|| self.render_gap_line(project, gateway, palette, cx));
             // Each project is a group: its header 32px high, its sessions right under it. Groups stack like rows, open
             // or folded: opening a project adds its sessions and no space around them.
             // The head lifts the project, and the whole block takes a project dropped on it (`project_drag.rs`).
@@ -1531,7 +1545,7 @@ impl Workspace {
         let mut projects: Vec<AnyElement> = projects.collect();
         // Gateway mode: this computer's projects that match no Gateway project come after a head of their own.
         if let Some(at) = local_head {
-            projects.insert(at, super::gateway_rows::local_head(palette));
+            projects.insert(at, self.render_local_head(palette, cx));
         }
         group.children(projects).children(cloud)
     }

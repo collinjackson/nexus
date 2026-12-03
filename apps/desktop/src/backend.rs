@@ -145,6 +145,11 @@ pub trait Backend: Send + Sync {
     fn request_typed(&self, verb: Verb, path: String, body: Option<Value>) -> DetailedRequest {
         self.request_detailed(verb, path, body)
     }
+    /// `request_typed` for a write sent with `key` as its `Idempotency-Key`, kept by the caller across tries, so a step
+    /// tried again later is applied once. A backend with no keys of its own sends it as `request_typed` does.
+    fn write_keyed(&self, verb: Verb, path: String, body: Option<Value>, _key: String) -> DetailedRequest {
+        self.request_typed(verb, path, body)
+    }
     fn request_detailed(&self, verb: Verb, path: String, body: Option<Value>) -> DetailedRequest {
         let request = self.request(verb, path, body);
         Box::pin(async move {
@@ -395,6 +400,9 @@ impl Backend for Gateway {
     }
     fn request(&self, verb: Verb, path: String, body: Option<Value>) -> Request {
         Box::pin(Gateway::request(self, verb, path, body))
+    }
+    fn write_keyed(&self, verb: Verb, path: String, body: Option<Value>, key: String) -> DetailedRequest {
+        Box::pin(Gateway::write_keyed(self, verb, path, body, key))
     }
     fn start_budget_snapshot(&self) -> Request {
         Box::pin(Gateway::start_budget_snapshot(self))
