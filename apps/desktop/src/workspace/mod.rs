@@ -32,6 +32,7 @@ mod chat_skills;
 mod cite_selection;
 mod claude_trust;
 mod clone_form;
+mod clones;
 mod cloud_view;
 pub(crate) mod code_block;
 mod code_dock;
@@ -571,8 +572,8 @@ pub struct Workspace {
     code_scope: Option<String>,
     /// Tries the store's lock while the person takes over from the Nexus app.
     _take_over: Option<Task<()>>,
-    /// The "A folder on <server>" field under a server's head (`server_folder.rs`).
-    server_folder: Option<server_folder::ServerFolder>,
+    /// The clone form and the "A folder on <server>" field, one owner (`clones.rs`).
+    clones: clones::Clones,
     /// The agents on this computer, with their models, for the new-session form.
     code_agents: Vec<nexus_workbench::api::AgentInfo>,
     code_form: new_code::CodeForm,
@@ -603,8 +604,6 @@ pub struct Workspace {
     /// This computer's archived projects, each with Unarchive in the "Archived" group.
     archived_projects: Vec<crate::code::ArchivedProject>,
     renaming: Option<session_menu::Renaming>,
-    /// The sidebar's Add a project popover (Open a folder, Clone a repository), when open.
-    clone_form: Option<clone_form::CloneForm>,
     project_dialog: Option<project_dialog::ProjectDialog>,
     /// Add artifacts, or Add to a session (`artifact_picker.rs`), while open or leaving.
     artifact_picker: Option<artifact_picker::ArtifactPicker>,
@@ -1172,7 +1171,7 @@ impl Workspace {
             owner: Owner::Unknown,
             code_scope: None,
             _take_over: None,
-            server_folder: None,
+            clones: Default::default(),
             code_agents: Vec::new(),
             code_form: new_code::CodeForm::default(),
             launch_motion: Default::default(),
@@ -1199,7 +1198,6 @@ impl Workspace {
             archived_code: Vec::new(),
             archived_projects: Vec::new(),
             renaming: None,
-            clone_form: None,
             project_dialog: None,
             artifact_picker: None,
             menu_side: Default::default(),

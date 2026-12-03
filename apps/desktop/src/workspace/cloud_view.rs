@@ -506,7 +506,8 @@ impl Workspace {
         let source = match &server {
             Some(server) => {
                 self.open_server_folder_in_menu(server, true, window, cx);
-                self.server_folder
+                self.clones
+                    .server
                     .as_mut()
                     .and_then(|folder| folder.clone.as_mut())
                     .map(|clone| {
@@ -516,7 +517,7 @@ impl Workspace {
             }
             None => {
                 self.open_clone_in_menu(window, cx);
-                self.clone_form.as_mut().map(|form| {
+                self.clones.form.as_mut().map(|form| {
                     form.picked = Some(name.into());
                     form.source.clone()
                 })
