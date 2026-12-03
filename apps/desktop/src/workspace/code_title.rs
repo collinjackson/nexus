@@ -188,7 +188,7 @@ impl Workspace {
                 .relative()
                 .flex_none()
                 .gap(px(8.))
-                .child(title_fit::measure(&self.title_fit.tags, cx))
+                .child(title_fit::measure(&self.code_state.title_fit.tags, cx))
                 .children(name)
                 .children(tag.map(|tag| {
                     div()
@@ -209,7 +209,7 @@ impl Workspace {
             .gap(px(8.))
             .text_size(px(13.))
             .text_color(palette.muted)
-            .child(title_fit::measure(&self.title_fit.row, cx))
+            .child(title_fit::measure(&self.code_state.title_fit.row, cx))
             .child(div().relative().min_w(px(0.)).flex_shrink_1().child(title).when_some(
                 session.and_then(|session| {
                     motion::presence_of(
@@ -273,7 +273,7 @@ impl Workspace {
     /// form that opens a pull request, a cloud session's Cloud button and the project commands. The session menu
     /// is the title's chevron. A tight bar sheds parts in the order `title_fit::Step` gives.
     fn render_code_facts(&self, session: &CodeSession, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let step = self.title_fit.step;
+        let step = self.code_state.title_fit.step;
         let CodePlace {
             project,
             branch,
@@ -349,7 +349,7 @@ impl Workspace {
             .relative()
             .flex_none()
             .gap(px(4.))
-            .child(title_fit::measure(&self.title_fit.facts, cx))
+            .child(title_fit::measure(&self.code_state.title_fit.facts, cx))
             // While the session has sub-agents or background commands (`tasks-indicator.tsx`).
             .children(self.render_crew_pill(step.crew_words(), palette, cx))
             .when(step.cost(), |facts| {
@@ -493,7 +493,7 @@ impl Workspace {
                         }
                     }
                     Err(error) => {
-                        this.composer_note = Some(
+                        this.composer.note = Some(
                             tr("Couldn't turn subsessions on or off: {error}")
                                 .replace("{error}", &error.to_string())
                                 .into(),
