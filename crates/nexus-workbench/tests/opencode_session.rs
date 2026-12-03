@@ -155,10 +155,7 @@ async fn opencode_starts_in_its_modes_rules_and_switches_plan_live() {
         .expect("switch to Plan");
     let planned = settled(&s.workbench, &session.id).await;
     assert_eq!(planned.permission_mode, PermissionMode::Plan);
-    assert_eq!(
-        planned.capabilities.expect("live capabilities").started_mode,
-        Some(PermissionMode::BypassPermissions)
-    );
+    assert_eq!(planned.started_mode, Some(PermissionMode::BypassPermissions));
     s.workbench.shutdown().await;
     let _ = std::fs::remove_dir_all(&s.root);
 }
