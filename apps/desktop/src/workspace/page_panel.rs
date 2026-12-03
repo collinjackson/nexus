@@ -192,6 +192,7 @@ impl PagePanel {
             comments: None,
             comments_shown: false,
             selection: None,
+            card: None,
             _title: None,
         }
     }
