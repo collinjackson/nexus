@@ -115,6 +115,10 @@ impl Workspace {
     /// whether the person looks at it (`assistant.rs`).
     pub(super) fn set_view(&mut self, next: View, cx: &mut Context<Self>) {
         self.view = next;
+        // Leaving New session forgets the section its "+" named: a session started later goes to its project.
+        if !matches!(self.view, View::NewCode) {
+            self.groups.section_pending = None;
+        }
         self.tell_assistant_viewing(cx);
         if !matches!(self.view, View::Page(_)) {
             self.native_page = None;
