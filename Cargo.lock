@@ -5592,6 +5592,7 @@ dependencies = [
  "hex",
  "nexus-agent-memory",
  "nexus-client",
+ "nexus-credentials",
  "nexus-workbench",
  "nix 0.31.3",
  "opener",
@@ -5626,6 +5627,7 @@ dependencies = [
  "hex",
  "hpke",
  "nexus-agents",
+ "nexus-credentials",
  "nexus-local-agents",
  "nexus-providers",
  "nix 0.31.3",
@@ -5666,6 +5668,10 @@ dependencies = [
  "tokio",
  "uuid",
 ]
+
+[[package]]
+name = "nexus-credentials"
+version = "0.1.0"
 
 [[package]]
 name = "nexus-desktop-core"
@@ -5832,6 +5838,7 @@ dependencies = [
  "image",
  "nexus-agent-memory",
  "nexus-client",
+ "nexus-credentials",
  "nexus-desktop-core",
  "nexus-remote",
  "nexus-workbench",
@@ -5853,6 +5860,7 @@ version = "0.1.0"
 dependencies = [
  "nexus-agent-memory",
  "nexus-agents",
+ "nexus-credentials",
  "nexus-providers",
  "serde",
  "serde_json",
@@ -5930,6 +5938,7 @@ dependencies = [
  "nexus-agent-memory",
  "nexus-agents",
  "nexus-client",
+ "nexus-credentials",
  "nexus-local-agents",
  "nexus-providers",
  "nix 0.31.3",
