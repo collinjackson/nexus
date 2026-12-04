@@ -18,6 +18,7 @@ pub mod agent_switch;
 pub mod agents;
 pub mod allowance;
 pub mod local_provider;
+pub mod opencode_config;
 pub use nexus_local_agents::antigravity_models;
 pub mod api;
 pub mod app_socket;
@@ -236,6 +237,10 @@ fn tail(text: &str, max: usize) -> &str {
 
 /// What the workbench asks of the app around it.
 pub trait Host: Send + Sync + 'static {
+    /// Configuration search roots on the machine that launches OpenCode.
+    fn opencode_config_roots(&self, env: &std::collections::HashMap<String, String>) -> opencode_config::Roots {
+        opencode_config::Roots::installed(env)
+    }
     /// Whether this host may poll live plan usage in open sessions.
     fn allows_live_plan_usage(&self) -> bool {
         false
@@ -5333,18 +5338,6 @@ impl Workbench {
         };
         // OpenCode's limit on the project's own config (claude_trust.rs), over anything the host set.
         launch.spawn.env.extend(trust.env);
-        // OpenCode reads a mode's permission rules only as it starts (harness/opencode.rs).
-        #[cfg(feature = "opencode")]
-        if agent == SessionAgent::Opencode {
-            let allow_reads = self.inner.host.opencode_allow_mcp_reads();
-            live.state().opencode_mcp_reads = launch.session_mcp.has_builtin_nexus().then_some(allow_reads);
-            harness::opencode::with_mode(
-                &mut launch.spawn.env,
-                record.summary.permission_mode,
-                &launch.session_mcp,
-                allow_reads,
-            );
-        }
         let mut local_run = launch.local_run.take().map(|id| LocalRun {
             host: self.inner.host.clone(),
             id,
@@ -5363,6 +5356,33 @@ impl Workbench {
         {
             eprintln!("nexus-workbench: {thread_id}: {error}");
         }
+        if record.summary.provider.is_none() && !launch.session_mcp.cloud_without_tools {
+            self.arm(&record, &live, &mut launch.spawn, &mut launch.session_mcp)
+                .await;
+        }
+        // OpenCode reads a mode's permission rules only as it starts (harness/opencode.rs).
+        #[cfg(feature = "opencode")]
+        if agent == SessionAgent::Opencode {
+            let allow_reads = self.inner.host.opencode_allow_mcp_reads();
+            let app_tools = launch.session_mcp.app_servers.session_tools;
+            live.state().opencode_mcp_reads =
+                (launch.session_mcp.has_builtin_nexus() || app_tools.is_some()).then_some(allow_reads);
+            if !allow_reads
+                && app_tools.is_some_and(|tools| tools.report)
+                && !record.summary.permission_mode.allows_unasked()
+            {
+                let text = harness::opencode::CHILD_READS_NOTICE;
+                if let Err(error) = self.append(&thread_id, WbEvent::Notice { text: text.into() }) {
+                    eprintln!("nexus-workbench: {thread_id}: {error}");
+                }
+            }
+            harness::opencode::with_mode(
+                &mut launch.spawn.env,
+                record.summary.permission_mode,
+                &launch.session_mcp,
+                allow_reads,
+            );
+        }
         // The conversation opens only once the agent answers `initialize`, which it cannot do before it spawns below.
         live.protocol().session_mcp(std::mem::take(&mut launch.session_mcp));
         if launch
@@ -5376,9 +5396,6 @@ impl Workbench {
                 .require_launch_model(&format!("{provider}/{OPENCODE_SERVER_MODEL}"));
         } else if let Some(model) = launch.model.as_deref() {
             live.protocol().launch_model(model);
-        }
-        if record.summary.provider.is_none() {
-            self.arm(&record, &live, &mut launch.spawn).await;
         }
         // Read first: the store's guard ends here, before any await.
         let read = self.store().computer_required_payer(&thread_id, &record.scope);

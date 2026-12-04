@@ -6,6 +6,8 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -19,6 +21,14 @@ use levels::{DefaultSource, HeldLevel, LevelPick, LevelState, ModelOutcome, fiel
 
 #[cfg(feature = "grok")]
 mod plan_poll;
+
+/// An HTTP capability result and the flag that invalidates it when this run disagrees.
+#[derive(Clone)]
+pub struct AppHttpProbe {
+    pub supported: bool,
+    pub version: Option<String>,
+    pub stale: Arc<AtomicBool>,
+}
 
 /// The ACP capabilities Nexus sends when it initializes without client filesystem or terminal services.
 pub(crate) fn initialize_params() -> Value {
@@ -316,6 +326,8 @@ pub struct Driver {
     context_window: Option<u64>,
     /// The MCP servers the host launched with ([`Protocol::session_mcp`]), sent as the conversation opens.
     mcp: SessionMcp,
+    app_http_capability: Option<AppHttpProbe>,
+    app_http_discovery: Option<Arc<AtomicBool>>,
 }
 
 impl Driver {
@@ -372,6 +384,8 @@ impl Driver {
             started: None,
             context_window: None,
             mcp: SessionMcp::default(),
+            app_http_capability: None,
+            app_http_discovery: None,
         }
     }
 
@@ -424,10 +438,22 @@ impl Driver {
             )
         });
         let invalid_names = (!self.mcp.invalid_names.is_empty()).then(|| {
+            let names: Vec<_> = self
+                .mcp
+                .invalid_names
+                .iter()
+                .map(|name| {
+                    let reason = if name.is_ascii() {
+                        "reserved name"
+                    } else {
+                        "non-ASCII name"
+                    };
+                    format!("{name} ({reason})")
+                })
+                .collect();
             format!(
-                "{} takes only ASCII MCP server names. Skipped: {}. Rename these servers in Settings to use them.",
-                self.profile.name,
-                self.mcp.invalid_names.join(", ")
+                "Nexus skipped these MCP servers: {}. Rename them in Settings to use them.",
+                names.join(", ")
             )
         });
         remote
@@ -582,6 +608,19 @@ impl Driver {
             version: self.version.clone(),
         }];
         out.extend(offered);
+        if let Some(tools) = self.mcp.app_servers.session_tools
+            && self
+                .app_http_discovery
+                .as_ref()
+                .is_some_and(|discovered| !discovered.load(Ordering::Acquire))
+        {
+            let text = if tools.terminal {
+                "OpenCode has not connected to Nexus's app tools. The shared Terminal tab still works for your commands. OpenCode's Bash tool is disabled for this run."
+            } else {
+                "OpenCode has not connected to Nexus's app tools. OpenCode can still run commands in its own shell."
+            };
+            out.push(Out::Event(WbEvent::Notice { text: text.into() }));
+        }
         out.extend(self.skipped_notices());
         let mut settings = Vec::new();
         if let Some(model) = self
@@ -913,6 +952,15 @@ impl Driver {
                     .pointer("/agentInfo/version")
                     .and_then(Value::as_str)
                     .map(String::from);
+                let http = result.pointer("/agentCapabilities/mcpCapabilities/http") == Some(&Value::Bool(true));
+                if let Some(probe) = &self.app_http_capability
+                    && (probe.supported != http || self.version.is_some() && probe.version != self.version)
+                {
+                    probe.stale.store(true, Ordering::Relaxed);
+                }
+                if self.mcp.app_servers.session_tools.is_some() && !http {
+                    return Driver::fail(crate::harness::opencode_launch::HTTP_UNAVAILABLE.into());
+                }
                 vec![self.open_session()]
             }
             (Asked::Initialize, Some(error)) => {
@@ -1550,6 +1598,14 @@ impl Protocol for Driver {
 
     fn session_mcp(&mut self, mcp: SessionMcp) {
         self.mcp = mcp;
+    }
+
+    fn app_http_capability(&mut self, probe: AppHttpProbe) {
+        self.app_http_capability = Some(probe);
+    }
+
+    fn app_http_discovery(&mut self, discovered: Arc<AtomicBool>) {
+        self.app_http_discovery = Some(discovered);
     }
 
     fn open(&mut self) -> Vec<Out> {

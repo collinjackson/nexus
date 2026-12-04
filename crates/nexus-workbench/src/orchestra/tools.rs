@@ -25,6 +25,12 @@ pub const MESSAGE: &str = "message_session";
 pub const REPORT: &str = "report_to_parent";
 pub const WAIT: &str = "wait_sessions";
 pub const LIST: &str = "list_sessions";
+
+/// Deliver a result or arrange its delivery within the grant's session scope.
+#[cfg(feature = "opencode")]
+pub(crate) fn delivers_result(tool: &str) -> bool {
+    matches!(tool, WAIT | SUBSCRIBE | REPORT)
+}
 pub const SUBSCRIBE: &str = "subscribe_session";
 pub const STOP: &str = "stop_session";
 pub const HANDOFF: &str = "handoff_session";
@@ -760,8 +766,18 @@ mod tests {
         }
         let start = tools[0]["description"].as_str().expect("start description");
         assert!(start.starts_with("Starts a subsession: another session, a direct child of this one,"));
+        let nesting = join_agents(
+            &[
+                "Claude Code",
+                "Codex",
+                "Nexus",
+                #[cfg(feature = "opencode")]
+                "OpenCode",
+            ],
+            "or",
+        );
         assert!(
-            start.contains("A Claude Code, Codex or Nexus subsession can start subsessions of its own"),
+            start.contains(&format!("A {nesting} subsession can start subsessions of its own")),
             "{start}"
         );
     }

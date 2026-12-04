@@ -28,8 +28,9 @@ use crate::mcp_servers::{InheritedEnv, McpServer, Values, session_servers};
 use super::opencode_mcp;
 
 /// The variable OpenCode reads extra config from, over the person's own files.
-#[cfg(feature = "opencode")]
-const CONFIG_VAR: &str = "OPENCODE_CONFIG_CONTENT";
+pub(super) const CONFIG_VAR: &str = "OPENCODE_CONFIG_CONTENT";
+
+pub(crate) const CHILD_READS_NOTICE: &str = "Reports and waits in this OpenCode subsession follow its permission mode. To run them without asking, turn on Allow OpenCode to run read-only Nexus MCP tools without asking in Settings > Agents > OpenCode. Send a message between turns to apply the change.";
 
 const MODES: [PermissionMode; 4] = [
     PermissionMode::Default,
@@ -106,7 +107,7 @@ fn mode_requires_restart(started: PermissionMode, mode: PermissionMode) -> bool 
     rules(started) != rules(mode)
 }
 
-fn mcp_effect(mode: PermissionMode) -> &'static str {
+pub(super) fn mcp_effect(mode: PermissionMode) -> &'static str {
     match mode {
         PermissionMode::Default | PermissionMode::AcceptEdits | PermissionMode::Auto => "ask",
         PermissionMode::Plan => "deny",
@@ -120,7 +121,14 @@ fn mode_config(mode: PermissionMode, mcp: &SessionMcp, allow_reads: bool) -> Map
         .into_iter()
         .map(|(tool, effect)| (tool.to_owned(), Value::String(effect.to_owned())))
         .collect();
-    permission.extend(opencode_mcp::permissions(mcp, mcp_effect(mode), allow_reads));
+    let toolsets_permission = |mode| {
+        let mut rules = opencode_mcp::permissions(mcp, mode, allow_reads);
+        if mcp.app_servers.session_tools.is_some_and(|tools| tools.terminal) {
+            rules.insert("bash".into(), json!("deny"));
+        }
+        rules
+    };
+    permission.extend(toolsets_permission(mode));
     // A session opened in Plan only can switch live to Ask first.
     let build_mode = if mode == PermissionMode::Plan {
         PermissionMode::Default
@@ -128,8 +136,8 @@ fn mode_config(mode: PermissionMode, mcp: &SessionMcp, allow_reads: bool) -> Map
         mode
     };
     let agents = json!({
-        "plan": {"permission": opencode_mcp::permissions(mcp, mcp_effect(PermissionMode::Plan), allow_reads)},
-        "build": {"permission": opencode_mcp::permissions(mcp, mcp_effect(build_mode), allow_reads)},
+        "plan": {"permission": toolsets_permission(PermissionMode::Plan)},
+        "build": {"permission": toolsets_permission(build_mode)},
     });
     let mut config = Map::new();
     config.insert("permission".into(), Value::Object(permission));
@@ -244,15 +252,45 @@ impl Harness for Opencode {
     }
 
     fn mode_settings(&self, mode: PermissionMode, run: &RunFacts) -> ModeSettings {
+        let terminal = run.app_tools.is_some_and(|tools| tools.terminal);
         let mut settings: Vec<(&'static str, String)> = rules(mode)
             .into_iter()
-            .map(|(tool, effect)| (tool, effect.to_owned()))
+            .map(|(tool, effect)| {
+                (
+                    tool,
+                    if tool == "bash" && terminal { "deny" } else { effect }.to_owned(),
+                )
+            })
             .collect();
         let mcp = mcp_effect(mode);
         settings.push(("MCP tools", mcp.into()));
-        if let Some(allow_reads) = run.opencode_mcp_reads {
-            let reads = if allow_reads { "allow" } else { mcp };
+        let reads = if run.opencode_mcp_reads == Some(true) {
+            "allow"
+        } else {
+            mcp
+        };
+        if run.opencode_mcp_reads.is_some() {
             settings.push(("Built-in read-only MCP tools", reads.into()));
+        }
+        #[cfg(feature = "opencode")]
+        if let Some(tools) = run.app_tools {
+            settings.push(("nexus_app read and result tools", reads.into()));
+            let allowed: Vec<_> = if reads == "allow" {
+                opencode_mcp::app_allows(tools, PermissionMode::Plan, true).collect()
+            } else {
+                Vec::new()
+            };
+            if !allowed.is_empty() {
+                settings.push(("nexus_app tools allowed unasked", allowed.join(", ")));
+            }
+            if tools.terminal {
+                let commands = match mode {
+                    PermissionMode::Plan => "blocked",
+                    mode if mode.allows_unasked() => "run directly",
+                    _ => "the Terminal tab asks",
+                };
+                settings.push(("Terminal commands", commands.into()));
+            }
         }
         if let Some(agent) = agent_of(mode) {
             settings.push(("default_agent", agent.to_owned()));
@@ -319,9 +357,18 @@ impl Harness for Opencode {
     fn mcp_servers(&self, servers: &[McpServer], values: &Values) -> McpDelivery {
         let mut session = session_servers(servers, values);
         session.strip_inherited_fence = true;
-        // Code Mode and permission rules must use the same server name. Limit launch names to ASCII.
+        // Code Mode and permission rules must use the same server namespace.
+        let conflicts = |name: &str| opencode_mcp::app_server_name(name);
+        session.remote.retain(|name| {
+            if conflicts(name) {
+                session.invalid_names.push(name.clone());
+                false
+            } else {
+                true
+            }
+        });
         session.launchable.retain(|name, server| {
-            if !name.is_ascii() {
+            if !name.is_ascii() || conflicts(name) {
                 session.invalid_names.push(name.clone());
                 return false;
             }
@@ -341,7 +388,7 @@ impl Harness for Opencode {
     }
 
     fn app_tools(&self) -> AppTools {
-        AppTools::NotOffered
+        AppTools::AcpHttp
     }
 
     fn mcp_status(&self) -> McpStatus {

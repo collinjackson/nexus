@@ -49,6 +49,8 @@ pub struct TestHost {
     pub process_ends: Mutex<Vec<ProcessEnd>>,
     /// The program Nexus's agent starts as, instead of `fake-nexus`: the real CLI (`tests/nexus_runtime.rs`).
     pub nexus: Mutex<Option<PathBuf>>,
+    #[cfg(feature = "opencode")]
+    pub opencode_program: Mutex<Option<PathBuf>>,
     /// Antigravity's Sandbox switch, as Settings would answer it.
     pub antigravity_sandbox: AtomicBool,
     pub opencode_allow_mcp_reads: AtomicBool,
@@ -60,6 +62,13 @@ pub struct TestHost {
 }
 
 impl Host for TestHost {
+    fn opencode_config_roots(&self, _env: &HashMap<String, String>) -> nexus_workbench::opencode_config::Roots {
+        nexus_workbench::opencode_config::Roots {
+            system: Some(self.memory.join("system-opencode")),
+            project_boundary: self.memory.parent().map(PathBuf::from),
+        }
+    }
+
     #[cfg(feature = "grok")]
     fn allows_live_plan_usage(&self) -> bool {
         self.grok_billing.load(Ordering::SeqCst)
@@ -85,7 +94,13 @@ impl Host for TestHost {
             launches.len()
         };
         let memory = self.memory.to_string_lossy().into_owned();
-        let extra = self.extra.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let mut extra = self.extra.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        #[cfg(feature = "opencode")]
+        if request.agent == SessionAgent::Opencode {
+            extra.entry("HOME".into()).or_insert_with(|| memory.clone());
+            extra.entry("USERPROFILE".into()).or_insert_with(|| memory.clone());
+        }
+        let extra = std::mem::take(&mut extra);
         let (program, env) = match request.agent {
             SessionAgent::Claude => (
                 env!("CARGO_BIN_EXE_fake-claude"),
@@ -117,7 +132,17 @@ impl Host for TestHost {
             (SessionAgent::Nexus, Some(nexus)) => nexus,
             _ => PathBuf::from(program),
         };
-        let session_mcp = self.session_mcp.lock().expect("MCP").clone();
+        #[cfg(feature = "opencode")]
+        let program = if request.agent == SessionAgent::Opencode {
+            self.opencode_program
+                .lock()
+                .expect("OpenCode fixture")
+                .clone()
+                .unwrap_or(program)
+        } else {
+            program
+        };
+        let session_mcp = self.session_mcp.lock().unwrap_or_else(|p| p.into_inner()).clone();
         Box::pin(async move {
             Ok(Launch {
                 session_mcp,

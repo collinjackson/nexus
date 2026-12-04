@@ -14,6 +14,7 @@ fn runs() -> Vec<RunFacts> {
                     sandbox,
                     auto_offered,
                     opencode_mcp_reads,
+                    app_tools: None,
                 });
             }
         }
@@ -121,22 +122,50 @@ fn every_agents_mode_settings() {
             (M::Plan, ["ask", "ask", "deny"], "plan"),
             (M::BypassPermissions, ["allow", "allow", "allow"], "build"),
         ] {
-            let mut expected = vec![
-                ("edit", edit),
-                ("bash", rest),
-                ("webfetch", rest),
-                ("external_directory", rest),
-                ("MCP tools", mcp),
-            ];
-            if let Some(allowed) = run.opencode_mcp_reads {
-                expected.push(("Built-in read-only MCP tools", if allowed { "allow" } else { mcp }));
+            for terminal in [false, true] {
+                let reads = if run.opencode_mcp_reads == Some(true) {
+                    "allow"
+                } else {
+                    mcp
+                };
+                let mut fields = vec![
+                    ("edit", edit),
+                    ("bash", if terminal { "deny" } else { rest }),
+                    ("webfetch", rest),
+                    ("external_directory", rest),
+                    ("MCP tools", mcp),
+                ];
+                if run.opencode_mcp_reads.is_some() {
+                    fields.push(("Built-in read-only MCP tools", reads));
+                }
+                if terminal {
+                    fields.push(("nexus_app read and result tools", reads));
+                    if reads == "allow" {
+                        fields.push(("nexus_app tools allowed unasked", "terminal_read, terminal_list"));
+                    }
+                    fields.push((
+                        "Terminal commands",
+                        match mode {
+                            M::Plan => "blocked",
+                            M::BypassPermissions => "run directly",
+                            _ => "the Terminal tab asks",
+                        },
+                    ));
+                }
+                fields.push(("default_agent", agent));
+                let facts = RunFacts {
+                    app_tools: terminal.then(|| crate::orchestra::Toolsets {
+                        terminal,
+                        ..Default::default()
+                    }),
+                    ..run
+                };
+                assert_eq!(
+                    harness(SessionAgent::Opencode).mode_settings(mode, &facts),
+                    settings(&fields),
+                    "{mode:?} {facts:?}"
+                );
             }
-            expected.push(("default_agent", agent));
-            assert_eq!(
-                harness(SessionAgent::Opencode).mode_settings(mode, &run),
-                settings(&expected),
-                "{mode:?} {case}"
-            );
         }
         for mode in EVERY_MODE {
             let (mode_id, permission, forced) = agy(mode, run.auto_offered);
