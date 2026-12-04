@@ -48,6 +48,14 @@ Use `nexus sessions start "Review this project" --agent grok` for a Desktop sess
 - If a profile overrides model billing or identity, select a personal profile with `GROK_HOME`.
   Run `grok login` in that profile first.
 
+On this computer, Grok can use `nexus_app` for subsessions and the shared Terminal.
+Ask first asks for each app tool call. Grok's own Auto-review decides which `nexus_app` calls need approval in Auto.
+In Plan only, Grok can ask to call MCP tools.
+Plan only blocks agent commands in the shared Terminal and prevents scheduling, archiving, or stopping sessions.
+Grok keeps its own shell when shared terminal tools are available. Nexus records those commands in Terminal history.
+If Grok lacks ACP HTTP support, it keeps its own shell. Update Grok to use the app tools.
+Older conversations keep the tool instructions from when they started.
+
 Grok documents its [installation](https://docs.x.ai/build/overview),
 [credential precedence](https://docs.x.ai/build/enterprise) and [ACP interface](https://docs.x.ai/build/cli/headless-scripting).
 

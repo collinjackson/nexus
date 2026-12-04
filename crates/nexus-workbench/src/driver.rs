@@ -69,21 +69,55 @@ pub fn instructions() -> String {
     )
 }
 
-/// [`instructions`] for an agent that takes its MCP servers in its session (Antigravity, [`crate::acp`]): it gets the
-/// built-in `nexus` server (pages, connectors) and `nexus_browser`, but not the app's session tools (`nexus_app`: the
-/// shared terminal) or a structured question tool. The guidance that names a tool it lacks would only have it explain
-/// that the tool is missing.
+/// Session guidance for the built-in Nexus and browser servers.
 pub fn session_tool_instructions() -> String {
     session_tool_instructions_with(ToolNames::Bare)
 }
 
-/// Render session tool guidance with the names the agent uses to call those tools.
 pub(crate) fn session_tool_instructions_with(names: ToolNames) -> String {
-    let text = render_session_tool_instructions(crate::browser_routing::GUIDANCE, PAGE_INSTRUCTIONS);
-    match names {
-        ToolNames::Bare => text,
-        ToolNames::ServerQualified => qualify_session_tool_names(text),
+    session_tool_instructions_for(names, None)
+}
+
+/// Adds guidance for the app tools granted to this session, using the agent's tool names.
+pub(crate) fn session_tool_instructions_for(names: ToolNames, tools: Option<crate::orchestra::Toolsets>) -> String {
+    let mut text = render_session_tool_instructions(crate::browser_routing::GUIDANCE, PAGE_INSTRUCTIONS);
+    if matches!(names, ToolNames::ServerQualified) {
+        text = qualify_session_tool_names(text);
+        if tools.is_some_and(|tools| tools.crew) {
+            text = qualify_app_tool_names(&text);
+        }
     }
+    if let Some(tools) = tools {
+        use crate::orchestra::{CREW_INSTRUCTIONS, REPORT_INSTRUCTIONS, TERMINAL_INSTRUCTIONS};
+
+        for section in [
+            tools.crew.then_some(CREW_INSTRUCTIONS),
+            tools.report.then_some(REPORT_INSTRUCTIONS),
+            tools.terminal.then_some(TERMINAL_INSTRUCTIONS),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            text.push_str("\n\n");
+            if matches!(names, ToolNames::ServerQualified) {
+                text.push_str(&qualify_app_tool_names(&qualify_session_tool_names(section.to_owned())));
+            } else {
+                text.push_str(section);
+            }
+        }
+    }
+    text
+}
+
+fn qualify_app_tool_names(text: &str) -> String {
+    let spans = text.split_inclusive(|ch| !tool_name_char(ch)).map(|span| {
+        let word = span.trim_end_matches(|ch| !tool_name_char(ch));
+        let app_tool = crate::orchestra::tools::NAMES.contains(&word)
+            || word == crate::orchestra::tools::REPORT
+            || crate::terminal::NAMES.contains(&word);
+        (span, app_tool)
+    });
+    qualify_tool_names(spans, crate::orchestra::SERVER)
 }
 
 fn builtin_tool_names() -> impl Iterator<Item = &'static str> {
@@ -286,6 +320,8 @@ pub enum Say {
 /// What one line of the agent's output means for the session.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Out {
+    /// The live runtime cannot take the prepared app server. Revoke the grant before opening the session.
+    AppToolsUnavailable,
     /// Runtime observations. The workbench whitelists fields before storing or displaying them.
     Observe(Value),
     /// A navigation title from the session's own agent. Manual titles always win.

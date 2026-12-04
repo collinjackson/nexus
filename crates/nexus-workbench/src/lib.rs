@@ -5778,6 +5778,7 @@ impl Workbench {
             live.state().last_activity = Instant::now();
         }
         match out {
+            Out::AppToolsUnavailable => live.state().grant = None,
             Out::Title(text) => {
                 if let Some(title) = title::clean(&text) {
                     self.change(thread_id, |record| {
