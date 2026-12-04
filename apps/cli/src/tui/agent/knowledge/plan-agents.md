@@ -78,3 +78,5 @@ Your own or a trusted project's config can allow `nexus_app` tools with a later 
 OpenCode can switch live between Ask first and Plan only.
 Restart the session to switch from Accept edits or Full access to Plan only.
 OpenCode sessions on cloud machines have no Nexus tools.
+
+OpenCode has no Auto mode. Pass `permission_mode default`, `acceptEdits` or `plan`, or `bypassPermissions` for Full access.
