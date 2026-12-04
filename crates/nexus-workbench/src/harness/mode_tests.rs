@@ -9,7 +9,13 @@ fn runs() -> Vec<RunFacts> {
     let mut runs = Vec::new();
     for sandbox in [false, true] {
         for auto_offered in [None, Some(false), Some(true)] {
-            runs.push(RunFacts { sandbox, auto_offered });
+            for opencode_mcp_reads in [None, Some(false), Some(true)] {
+                runs.push(RunFacts {
+                    sandbox,
+                    auto_offered,
+                    opencode_mcp_reads,
+                });
+            }
         }
     }
     runs
@@ -108,24 +114,27 @@ fn every_agents_mode_settings() {
                 settings(expected)
             );
         }
-        // OpenCode: its `permission` rules (edit, bash, webfetch, external_directory) and `default_agent`
-        // (harness/opencode.rs `rules`, `agent_of`). It does not offer Auto.
         #[cfg(feature = "opencode")]
-        for (mode, [edit, rest], agent) in [
-            (M::Default, ["ask", "ask"], "build"),
-            (M::AcceptEdits, ["allow", "ask"], "build"),
-            (M::Plan, ["ask", "ask"], "plan"),
-            (M::BypassPermissions, ["allow", "allow"], "build"),
+        for (mode, [edit, rest, mcp], agent) in [
+            (M::Default, ["ask", "ask", "ask"], "build"),
+            (M::AcceptEdits, ["allow", "ask", "ask"], "build"),
+            (M::Plan, ["ask", "ask", "deny"], "plan"),
+            (M::BypassPermissions, ["allow", "allow", "allow"], "build"),
         ] {
+            let mut expected = vec![
+                ("edit", edit),
+                ("bash", rest),
+                ("webfetch", rest),
+                ("external_directory", rest),
+                ("MCP tools", mcp),
+            ];
+            if let Some(allowed) = run.opencode_mcp_reads {
+                expected.push(("Built-in read-only MCP tools", if allowed { "allow" } else { mcp }));
+            }
+            expected.push(("default_agent", agent));
             assert_eq!(
                 harness(SessionAgent::Opencode).mode_settings(mode, &run),
-                settings(&[
-                    ("edit", edit),
-                    ("bash", rest),
-                    ("webfetch", rest),
-                    ("external_directory", rest),
-                    ("default_agent", agent),
-                ]),
+                settings(&expected),
                 "{mode:?} {case}"
             );
         }

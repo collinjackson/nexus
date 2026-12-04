@@ -250,6 +250,7 @@ impl Workbench {
                 background_total: 0,
                 wake: None,
                 at_depth_limit: false,
+                opencode_mcp_reads: None,
                 limited: None,
                 aside: Default::default(),
                 handoff_from: Some(HandoffFrom {
