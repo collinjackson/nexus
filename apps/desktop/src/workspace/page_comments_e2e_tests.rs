@@ -64,20 +64,21 @@ fn list(cx: &mut VisualTestContext) -> (Bounds<Pixels>, Pixels, Pixels) {
     (bounds, window.width - bounds.right(), bounds.top() - button.bottom())
 }
 
-/// Click in the list's field, type `text` and click Comment.
+/// Click in the list's field, type `text` and click its arrow.
 fn comment(text: &str, cx: &mut VisualTestContext) {
     let field = cx.debug_bounds("page-comments-field").expect("the list has its field");
     cx.simulate_click(field.center(), Modifiers::none());
     draw(cx);
     cx.simulate_input(text);
     draw(cx);
-    let send = cx.debug_bounds("page-comment-send").expect("the field has Comment");
+    let send = cx.debug_bounds("page-comments-send").expect("the field has its arrow");
     cx.simulate_click(send.center(), Modifiers::none());
     draw(cx);
 }
 
 #[gpui_kit::test]
 fn the_list_is_the_same_popover_narrow_and_in_full_view(cx: &mut TestAppContext) {
+    let _settings = crate::paths::IsolatedAppSettings::new();
     let backend = gateway(json!([]));
     let (workspace, cx) = workspace(cx, &backend);
     cx.simulate_resize(size(px(1000.), px(760.)));
@@ -167,6 +168,7 @@ fn a_comment_click_survives_the_workbench_slide(cx: &mut TestAppContext) {
     ignore = "On Windows CI, down and enter in the filter menu leave Show resolved unchecked; passes on Linux"
 )]
 fn show_resolved_lists_the_resolved_threads(cx: &mut TestAppContext) {
+    let _settings = crate::paths::IsolatedAppSettings::new();
     let backend = gateway(json!([
         { "id": "pcm_1", "body": "Darker header.", "author": "Ana Ruiz", "createdAt": "2026-12-03T10:00:00Z" },
         { "id": "pcm_2", "body": "Typo in the title.", "author": "Ana Ruiz", "createdAt": "2026-12-03T09:00:00Z",
